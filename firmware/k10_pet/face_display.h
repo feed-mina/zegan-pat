@@ -10,7 +10,7 @@
 enum Face { F_HAPPY = 0, F_CURIOUS, F_SURPRISED, F_SLEEPY, F_GRUMPY, F_SHY, F_LISTENING, F_THINKING, F_DIZZY, F_COUNT };
 
 // 얼굴 위에 덧붙는 움직임
-enum Extra { EX_NONE = 0, EX_YAWN, EX_STRETCH, EX_NOD, EX_BUG, EX_TALK, EX_HUM };
+enum Extra { EX_NONE = 0, EX_YAWN, EX_STRETCH, EX_NOD, EX_BUG, EX_TALK, EX_HUM, EX_RUN };
 
 // 한 장면을 그리는 데 필요한 값
 struct Look {
@@ -213,6 +213,12 @@ static void drawDecor(const Look &L) {
     fillRect(16, 40, 208, 34, C_PANEL);
     fillRect(40, 74, 12, 8, C_PANEL);
     text(L.bubble, 26, 48, C_WHITE, 16);
+  }
+  if (L.extra == EX_RUN) {                           // 뛰는 중: 뒤로 날리는 바람 줄
+    int s = L.dy ? 8 : 0;
+    line(8 + s, 200, 40 + s, 200, C_GREY, 3);
+    line(16 + s, 216, 44 + s, 216, C_GREY, 3);
+    line(8 + s, 232, 36 + s, 232, C_GREY, 3);
   }
   if (L.extra == EX_STRETCH) {                       // 기지개 팔
     line(34, 250, 12, 196, W, 5);
