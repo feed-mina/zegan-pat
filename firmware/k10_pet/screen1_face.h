@@ -50,6 +50,8 @@ static Extra gEvent = EX_NONE;
 static unsigned long gEventStart = 0, gEventLen = 0, gEventFrameAt = 0;
 static unsigned long gNextQuietAt = 0, gNextBigAt = 0;
 static const char *gBubble = "";
+static String gRunCaption = "";          // 나갈 때 알림 글 ("LEAVE NOW! BUS 7016")
+static bool gRunBlink = false;
 static const char *TALK_LINES[] = { "HMM...", "IS IT SNACK TIME?", "I'M A BIT BORED", "WHERE DID YOU GO?", "LA LA LA" };
 static const int TALK_N = sizeof(TALK_LINES) / sizeof(TALK_LINES[0]);
 
@@ -100,6 +102,7 @@ static const char *captionFor(const Look &L) {
     case EX_BUG:     return "A BUG!";
     case EX_HUM:     return "HUM HUM ~";
     case EX_YAWN:    return "YAWN~";
+    case EX_RUN:     return gRunCaption.c_str();
     case EX_TALK:    return "";
     default: break;
   }
@@ -151,12 +154,18 @@ static Look buildLook() {
     L.noteY = 78 - (int)((t / 300) % 3) * 6;   // 음표가 통통
   } else if (gEvent == EX_TALK) {
     L.bubble = gBubble;
+  } else if (gEvent == EX_RUN) {
+    L.face = F_SURPRISED;                  // 깜짝 놀라 뛰어감
+    bool step = (t / 200) % 2;
+    L.dx = step ? 6 : -6;
+    L.dy = step ? -8 : 0;
   }
   L.caption = captionFor(L);
   return L;
 }
 
 static uint32_t ledFor(const Look &L) {
+  if (gEvent == EX_RUN) return gRunBlink ? C_ORANGE : 0x000000;   // 주황 불 깜빡깜빡
   if (gReactUntil) return gReactLed;
   if (L.face == F_DIZZY) return C_PURPLE;
   if (L.dimmed || isNight()) return 0x000000;
@@ -234,10 +243,14 @@ static bool updateEvents(unsigned long now) {
       resetBlinkIdle(now);
       return true;
     }
-    unsigned long frame = gEvent == EX_BUG ? 120 : (gEvent == EX_NOD ? 500 : (gEvent == EX_HUM ? 300 : 0));
+    unsigned long frame = gEvent == EX_BUG ? 120 : gEvent == EX_RUN ? 200 : (gEvent == EX_NOD ? 500 : (gEvent == EX_HUM ? 300 : 0));
     if (frame && now - gEventFrameAt >= frame) {
       unsigned long prevSec = (gEventFrameAt - gEventStart) / 1000;
       gEventFrameAt = now;
+      if (gEvent == EX_RUN) {
+        gRunBlink = !gRunBlink;
+        if ((now - gEventStart) / 1000 != prevSec && (now - gEventStart) < 3000) petBeep(1319);   // 처음 3초 동안 1초마다 삑
+      }
       if (gEvent == EX_HUM && (now - gEventStart) / 1000 != prevSec) {
         petBeep((now - gEventStart) < 2000 ? 784 : 880);   // 1초마다 한 음
       }
@@ -245,6 +258,9 @@ static bool updateEvents(unsigned long now) {
     }
     return false;
   }
+
+  // 기분 70 넘고 에너지 40 넘으면 "놀자!" (6단계 가위바위보)
+  if (gameMaybeAsk(now, eventAllowed(false))) return false;   // 게임 화면은 gameTick 이 그린다
 
   // 5분 동안 아무것도 안 하면 기지개 또는 꾸벅꾸벅
   if (now >= gNextQuietAt && now - gLastInputAt >= QUIET_MS) {
@@ -334,6 +350,7 @@ static void faceSetup() {
 // 표정 화면에 들어올 때
 static void faceEnter() {
   unsigned long now = millis();
+  gameCancel();
   noteInput(now);
   resetBlinkIdle(now);
   cancelEvent();
@@ -347,6 +364,13 @@ static void faceDraw() { showFace(true); }
 static bool faceTick() {
   unsigned long now = millis();
   bool needFace = false, needEyes = false;
+
+  // 0) 가위바위보 중이면 게임만 돈다
+  if (gameActive()) {
+    if (gameTick(now)) { resetBlinkIdle(now); noteInput(now); showFace(false); }
+    if (gPetVersion != gBarsShown) { gBarsShown = gPetVersion; redrawBars(); }
+    return false;
+  }
 
   // 1) 흔들림 → 자세 (0.1초마다)
   ShakeKind shake;
@@ -421,9 +445,32 @@ static bool faceTick() {
 
 // A = 쓰다듬기 (기분 +5). 바로 다시 그려서 반응을 보여 준다.
 static void faceActionA() {
+  if (gameActive()) { gameOnA(); return; }   // 게임 중 A = 가위 (또는 "놀자" 수락)
+  if (gEvent == EX_RUN) {                     // 나갈 때 알림을 봤다는 표시
+    startReaction(F_HAPPY, 1500, "OK, GO GO!", C_GREEN);
+    showFace(false);
+    return;
+  }
   changeMood(+5);
   startReaction(F_HAPPY, 1500, "THAT FEELS NICE", C_PINK);
   showFace(false);
   petBeep(784);
   petBeep(1047);
+}
+
+// B 짧게 (게임 중일 때만 본 프로그램이 넘겨 준다): 보, 또는 "다음에"
+static void faceActionB() {
+  gameOnB();
+  if (!gameActive()) showFace(false);
+}
+
+// 나갈 때가 됐다: 펫이 뛰며 알린다 (본 프로그램이 표정 화면으로 옮긴 뒤 부른다). 8초 동안
+static void faceLeaveAlert(const String &label) {
+  gameCancel();
+  gReactUntil = 0;
+  gRunCaption = "LEAVE NOW! " + label;
+  gRunBlink = true;
+  startEvent(EX_RUN, 8000);
+  noteInput(millis());
+  petBeep(1319);
 }

@@ -34,6 +34,8 @@ static bool gSdOk = false;   // 메모리 카드를 읽을 수 있나
 #include "pet_mood.h"        // 기분·에너지·방 날씨 (모든 화면이 같이 씀)
 #include "motion_sensor.h"   // 흔들기·자세
 #include "face_display.h"    // 얼굴 그리기
+#include "pet_trip.h"        // 도착·나갈 시각 (zegan-alerts 서버)
+#include "pet_game.h"        // 가위바위보
 #include "screen1_face.h"
 #include "screen2_clock.h"
 #include "screen3_arrival.h"
@@ -66,6 +68,7 @@ static void decideScreens() {
 static void enterScreen(int id) {
   gCur = id;
   led(0x000000);
+  if (id != SCR_FACE) gameCancel();
   if (id == SCR_FACE) faceEnter();
   if (id == SCR_ARRIVAL) arrivalEnter();
   if (id == SCR_RECORDER) recorderEnter();
@@ -138,17 +141,21 @@ void setup() {
   }
 
   k10.buttonA->setPressedCallback(onA);
-  if (gCanSwitch) {
-    k10.buttonB->setPressedCallback(onBDown);
-    k10.buttonB->setUnPressedCallback(onBUp);
-  }
+  // B 는 화면 넘기기(3단계부터)와 가위바위보의 "보"에 쓴다
+  k10.buttonB->setPressedCallback(onBDown);
+  k10.buttonB->setUnPressedCallback(onBUp);
+  tripSetup();
   enterScreen(gCur);
 }
 
 void loop() {
   // 1) 버튼 처리
   if (gLongB) { gLongB = false; gShortB = false; enterScreen(SCR_FACE); }
-  if (gShortB) { gShortB = false; nextScreen(); }
+  if (gShortB) {
+    gShortB = false;
+    if (gCur == SCR_FACE && gameWantsB()) faceActionB();   // 게임 중 B = 보
+    else if (gCanSwitch) nextScreen();
+  }
   if (gPressA) {
     gPressA = false;
     switch (gCur) {
@@ -164,8 +171,15 @@ void loop() {
   // 버튼을 누른 직후에는 먼저 그려서 반응을 바로 보여 준다
   if (gDirty) { drawCurrent(); delay(10); return; }
 
-  // 2) 펫의 기분·에너지·방 날씨는 어느 화면에 있든 계속 돈다
+  // 2) 펫의 기분·에너지·방 날씨, 도착 알림 시간대는 어느 화면에 있든 계속 돈다
   petBackgroundTick();
+  tripBackgroundTick(gCur == SCR_ARRIVAL);
+  if (tripTakeLeaveAlert()) {
+    // 나갈 때다: 어느 화면에 있든 표정 화면으로 와서 펫이 뛰며 알린다
+    if (gCur != SCR_FACE) enterScreen(SCR_FACE);
+    faceLeaveAlert(gLeaveAlertLabel);
+    if (!gDirty) faceTick();
+  }
 
   // 3) 화면마다 할 일 (센서 읽기, 시간 지나기, 새로 받기)
   bool changed = false;

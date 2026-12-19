@@ -32,14 +32,24 @@
 #define USE_CAMERA_FACE 0
 
 // ---------------------------------------------------------------------
-// 4. 도착 화면 (Zegan 서버에서 받는다)
+// 4. 도착 화면과 "나갈 시각" (zegan-alerts 서버에서 받는다)
+//    구간 = 타는 곳 + 걷는 시간 + 탈 노선 + 알림 시간대. 폰 웹의 「구간」과 같은 뜻이다.
+//    서버에 텔레그램 「지금 출발」 알림을 켜 두었으면(ZEGAN_PASS 필요) 그 구간들도 함께 쓴다.
 // ---------------------------------------------------------------------
 #define ZEGAN_URL       "https://zegan-alerts.srv1869569.hstgr.cloud"
 #define ARRIVAL_TYPE    "subway"      // subway(전철) · gbus(경기 버스) · sbus(서울 버스)
 #define ARRIVAL_ID      "강남"         // subway: 역 이름 / gbus: 정류소 ID 숫자 / sbus: 정류소 번호 5자리
 #define ARRIVAL_LABEL   "TO HOME"     // 화면 맨 위에 뜰 이름 (영어·숫자만 보인다)
+#define ARRIVAL_WALK_MIN 5            // 집에서 타는 곳까지 걷는 시간(분). 나갈 시각 = 도착 시각 − 이 시간
+#define ARRIVAL_LINES   ""            // 탈 노선만 보기. 비우면 전체. 여러 개는 쉼표로: "7016,1100" 또는 "2호선"
+#define ARRIVAL_DAYS    "12345"       // 알림 요일 (0=일 1=월 … 6=토). "" = 매일
+#define ARRIVAL_FROM    ""            // 알림 시간대 시작 "07:30". 비우면 펫이 뛰며 알리기를 안 한다 (도착 화면은 그대로 됨)
+#define ARRIVAL_TO      ""            // 알림 시간대 끝 "09:00"
 #define ARRIVAL_SOON_MIN 3            // 몇 분 안이면 주황 불을 켤까
-#define ARRIVAL_REFRESH_MIN 1         // 도착 화면에 있을 때 몇 분마다 새로 받을까
+#define ARRIVAL_REFRESH_MIN 1         // 몇 분마다 새로 받을까 (도착 화면에 있거나 알림 시간대 안일 때)
+#define USE_SERVER_PLANS 1            // 1 = 서버의 텔레그램 알림 구간도 가져와 쓴다 (ZEGAN_PASS 가 있을 때만)
+#define LEAVE_ALERT     1             // 1 = 나갈 때가 되면 어느 화면에 있든 펫이 뛰며 알린다
+#define LEAVE_LEAD_MIN  1             // 나갈 시각 몇 분 전부터 알릴까 (0 = 딱 그때)
 
 // ---------------------------------------------------------------------
 // 5. 녹음 길이 (초)
@@ -81,6 +91,10 @@
 #define NIGHT_END_HOUR    8
 
 #define SHOW_PET_BARS     1      // 1 = 화면 맨 위에 기분·에너지 막대를 보인다
+
+// 가위바위보 (가이드 2판 6단계). 기분 70 넘고 에너지 40 넘으면 펫이 먼저 "놀자!"
+#define PLAY_ASK_MIN      20     // "놀자!" 사이 최소 간격(분). FAST_TEST 1 이면 1분
+#define GAME_ROCK_G       0.6    // 게임 중 흔들림이 이보다 크면 "바위"
 
 // ---------------------------------------------------------------------
 // 7. 가사 큐브 단어 (영어·숫자만 화면에 보인다. 한 칸에 한 단어)
