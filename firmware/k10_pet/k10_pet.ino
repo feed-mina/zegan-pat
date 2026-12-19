@@ -1,8 +1,10 @@
 // =====================================================================
-// K10 AI 펫 · 본 프로그램
-// 화면 6개 (표정 · 시계와 방 날씨 · 도착 · 녹음기 · 클로드 대화 · 가사 큐브)
+// K10 AI 펫 · 본 프로그램 · 재간이
+// 화면 7개 (표정 · 시계와 방 날씨 · 도착 · 녹음기 · 클로드 대화 · 가사 큐브 · 소리) + 알람 화면
 // 버튼 2개: B = 다음 화면 (1초 길게 = 표정 화면으로), A = 지금 화면의 일
 // 표정 화면은 가이드 2판 1~4단계 (얼굴 9개·깜빡임·딴짓, 기분·에너지, 방 날씨, 자세·흔들기, 큰 이벤트)
+// 재간이 가이드 1~4단계: 1 재간이 얼굴 · 2 소리 3단계와 밤 끄기 · 3 나갈 준비·버스 도착 새 디자인 · 4 알람
+// 테스트 모드 (config.h TEST_MODE 1): 화면 17장을 B로 하나씩 넘겨 본다
 //
 // 설정은 config.h, 비밀 값은 secrets.h (secrets.example.h 를 복사해서 만든다)
 // Arduino IDE 설정과 올리는 순서는 저장소의 README.md 를 본다.
@@ -35,6 +37,7 @@ static bool gSdOk = false;   // 메모리 카드를 읽을 수 있나
 #include "motion_sensor.h"   // 흔들기·자세
 #include "face_display.h"    // 얼굴 그리기
 #include "pet_trip.h"        // 도착·나갈 시각 (zegan-alerts 서버)
+#include "pet_alarm.h"       // 정한 시각 알람
 #include "pet_game.h"        // 가위바위보
 #include "screen1_face.h"
 #include "screen2_clock.h"
@@ -42,6 +45,8 @@ static bool gSdOk = false;   // 메모리 카드를 읽을 수 있나
 #include "screen4_recorder.h"
 #include "screen5_talk.h"
 #include "screen6_lyrics.h"
+#include "screen7_sound.h"
+#include "pet_test.h"        // 테스트 모드
 
 // ---------------------------------------------------------------------
 // 어떤 화면을 켤지: config.h 의 BUILD_STEP 에 따라 정한다
@@ -58,6 +63,7 @@ static void decideScreens() {
   gCanSwitch = true;
   gEnabled[SCR_FACE] = true;
   gEnabled[SCR_CLOCK] = true;
+  gEnabled[SCR_SOUND] = true;   // 소리 화면은 B 넘기기 맨 끝
   if (BUILD_STEP >= 4) gEnabled[SCR_ARRIVAL] = true;
   if (BUILD_STEP >= 5 && HAS_SD_CARD) gEnabled[SCR_RECORDER] = true;   // 카드가 없으면 건너뜀
   if (BUILD_STEP >= 6) gEnabled[SCR_TALK] = true;
@@ -74,6 +80,13 @@ static void enterScreen(int id) {
   if (id == SCR_RECORDER) recorderEnter();
   gDirty = true;
   Serial.printf("[screen] %d\n", id);
+}
+
+// 알람이 끝나면 돌아갈 화면: 표정 화면, 꺼져 있으면 켜진 첫 화면
+static int homeScreen() {
+  if (gEnabled[SCR_FACE]) return SCR_FACE;
+  for (int i = 0; i < SCR_COUNT; i++) if (gEnabled[i]) return i;
+  return SCR_FACE;
 }
 
 static void nextScreen() {
@@ -108,8 +121,11 @@ static void drawCurrent() {
     case SCR_RECORDER: recorderDraw(); break;
     case SCR_TALK:     talkDraw(); break;
     case SCR_LYRICS:   lyricsDraw(); break;
+    case SCR_SOUND:    soundDraw(); break;
+    case SCR_ALARM:    alarmDraw(); break;
   }
-  drawDots(gEnabled, gCur);
+  bool light = (gCur == SCR_FACE && !gFaceNight) || gCur == SCR_ARRIVAL || gCur == SCR_SOUND;   // 밝은 바탕
+  if (gCur != SCR_ALARM) drawDots(gEnabled, gCur, light);
   k10.canvas->updateCanvas();
   gDirty = false;
 }
@@ -125,6 +141,17 @@ void setup() {
   randomSeed(esp_random());     // ESP32 칩의 무작위 숫자
 
   decideScreens();
+  alarmSetup();
+#if TEST_MODE
+  // 테스트 모드: 카메라·와이파이 없이 화면만 넘겨 본다
+  k10.buttonA->setPressedCallback(onA);
+  k10.buttonB->setPressedCallback(onBDown);
+  k10.buttonB->setUnPressedCallback(onBUp);
+  tripSetup();
+  Serial.printf("[TEST] 테스트 모드: 화면 %d장. B = 다음, A = 반응 다시, B 1초 = 처음\n", TEST_COUNT);
+  testShow(0);
+  return;
+#endif
   faceSetup();
 
 #if HAS_SD_CARD
@@ -149,6 +176,22 @@ void setup() {
 }
 
 void loop() {
+#if TEST_MODE
+  if (gLongB) { gLongB = false; gShortB = false; testShow(0); }
+  if (gShortB) { gShortB = false; testShow(gTestIdx + 1); }
+  if (gPressA) { gPressA = false; testReact(); }
+  delay(20);
+  return;
+#endif
+  // 0) 알람 화면의 버튼: A = 끄기, B = 몇 분 뒤 다시, B 1초 = 끄기
+  if (gCur == SCR_ALARM && (gPressA || gShortB || gLongB)) {
+    bool snooze = gShortB && !gPressA;
+    gPressA = gShortB = gLongB = false;
+    if (snooze) alarmSnooze(); else alarmOff();
+    enterScreen(homeScreen());
+    if (gCur == SCR_FACE) startReaction(F_HAPPY, 2500, snooze ? T("조금만 더 자자...", "5 MORE MIN...") : T("알람 껐어! 좋은 하루", "ALARM OFF!"), C_YEL);
+  }
+
   // 1) 버튼 처리
   if (gLongB) { gLongB = false; gShortB = false; enterScreen(SCR_FACE); }
   if (gShortB) {
@@ -165,6 +208,7 @@ void loop() {
       case SCR_RECORDER: recorderActionA(); break;
       case SCR_TALK:     talkActionA(); break;
       case SCR_LYRICS:   lyricsActionA(); break;
+      case SCR_SOUND:    soundActionA(); break;
     }
     if (gCur != SCR_FACE) gDirty = true;   // 표정 화면은 바뀐 구역만 스스로 다시 그린다
   }
@@ -173,8 +217,10 @@ void loop() {
 
   // 2) 펫의 기분·에너지·방 날씨, 도착 알림 시간대는 어느 화면에 있든 계속 돈다
   petBackgroundTick();
+  alarmBackgroundTick();
+  if (alarmTakePending()) { enterScreen(SCR_ALARM); drawCurrent(); }
   tripBackgroundTick(gCur == SCR_ARRIVAL);
-  if (tripTakeLeaveAlert()) {
+  if (gCur != SCR_ALARM && tripTakeLeaveAlert()) {
     // 나갈 때다: 어느 화면에 있든 표정 화면으로 와서 펫이 뛰며 알린다
     if (gCur != SCR_FACE) enterScreen(SCR_FACE);
     faceLeaveAlert(gLeaveAlertLabel);
@@ -190,6 +236,13 @@ void loop() {
     case SCR_RECORDER: changed = recorderTick(); break;
     case SCR_TALK:     changed = talkTick(); break;
     case SCR_LYRICS:   changed = lyricsTick(); break;
+    case SCR_SOUND:    changed = soundTick(); break;
+    case SCR_ALARM: {
+      bool redraw = false;
+      if (alarmTick(redraw)) enterScreen(homeScreen());   // 5분 동안 안 누르면 표정 화면으로
+      changed = redraw;
+      break;
+    }
   }
   if (changed) drawCurrent();
 

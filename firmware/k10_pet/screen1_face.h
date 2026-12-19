@@ -1,4 +1,4 @@
-// 화면 1 · 표정 (가이드 2판 1~4단계)
+// 화면 1 · 표정 · 재간이 (가이드 2판 1~4단계, 얼굴 그림은 재간이 가이드 1단계)
 //   1단계 얼굴 9개 + 눈 깜빡임 + 작은 딴짓(옆 보기·하품) + 기분·에너지
 //   2단계 방 날씨 → 컨디션 (더움 땀방울, 습함 축 처진 눈, 추움 덜덜, 쾌적 콧노래)
 //   3단계 자세·흔들기 놀이 (뒤집으면 어지럼, 눕히면 잠, 살살 5번 스르르, 세게 깜짝)
@@ -74,7 +74,7 @@ static const int TALK_N = sizeof(TALK_LINES) / sizeof(TALK_LINES[0]);
 // ---------------------------------------------------------------------
 // 작은 도구
 // ---------------------------------------------------------------------
-static bool quietNow() { return isNight() || gPosture == POSTURE_LYING_FLAT; }   // 밤·눕힘 = 소리 끔
+static bool quietNow() { return (NIGHT_MUTE && isNight()) || gPosture == POSTURE_LYING_FLAT; }   // 밤·눕힘 = 소리 끔 (소리 단계는 beep 이 따른다)
 static void petBeep(int f) { if (!quietNow()) beep(f); }
 
 static Face currentFace() { return gReactUntil ? gReact : gBase; }
@@ -216,8 +216,14 @@ static uint32_t ledFor(const Look &L) {
 // full = false: 얼굴 구역만 덮고 다시 그린다
 static void showFace(bool full) {
   Look L = buildLook();
-  if (full) { drawBars(); drawFaceAll(L); }
-  else redrawFace(L);
+  if (full) {
+    gFaceNight = isNight();                         // 낮 = 크림 바탕, 밤 = 딥그린 바탕
+    fillRect(0, 0, SCR_W, SCR_H, faceBg());
+    drawBars();
+    drawFaceAll(L);
+  } else {
+    redrawFace(L);
+  }
   gShown = L.face;
   gRoomShown = gRoom;
   gDimShown = L.dimmed;
@@ -404,6 +410,9 @@ static void faceDraw() { showFace(true); }
 static bool faceTick() {
   unsigned long now = millis();
   bool needFace = false, needEyes = false;
+
+  // 낮 ↔ 밤이 바뀌면 바탕색이 달라서 화면을 통째로 다시 그린다
+  if (isNight() != gFaceNight) return true;
 
   // 0) 가위바위보 중이면 게임만 돈다
   if (gameActive()) {

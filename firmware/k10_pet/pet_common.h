@@ -6,7 +6,8 @@ static const int SCR_W = 240;
 static const int SCR_H = 320;
 
 // 화면 번호. 가이드의 "화면 6개" 순서와 같다.
-enum ScreenId { SCR_FACE = 0, SCR_CLOCK, SCR_ARRIVAL, SCR_RECORDER, SCR_TALK, SCR_LYRICS, SCR_COUNT };
+// SCR_SOUND 는 B 넘기기 맨 끝, SCR_ALARM 은 알람이 울릴 때만 (B 넘기기에는 없음)
+enum ScreenId { SCR_FACE = 0, SCR_CLOCK, SCR_ARRIVAL, SCR_RECORDER, SCR_TALK, SCR_LYRICS, SCR_SOUND, SCR_ALARM, SCR_COUNT };
 
 // 화면 밝기 단계 (시계 화면에서 A로 바꾼다). 0 = 어둡게, 1 = 보통, 2 = 밝게
 static uint8_t gBright = 2;
@@ -30,6 +31,21 @@ static const uint32_t C_RED   = 0xEF4444;
 static const uint32_t C_BLUE  = 0x60A5FA;
 static const uint32_t C_PURPLE= 0xA78BFA;
 static const uint32_t C_GREEN = 0x34D399;
+
+// 재간이 색 (가이드: 감성 펫형 얼굴 + 워크스테이션 허브 5색)
+static const uint32_t C_CREAM  = 0xF5F3E8;   // 낮 바탕
+static const uint32_t C_NIGHT  = 0x173F35;   // 밤 바탕 · 진한 글자 (딥그린)
+static const uint32_t C_INK    = 0x2B2B2B;   // 눈
+static const uint32_t C_BODY   = 0xFFE07A;   // 몸
+static const uint32_t C_BELLY  = 0xFFD23F;   // 배
+static const uint32_t C_CREST  = 0xF5C33B;   // 머리 깃털 · 날개
+static const uint32_t C_CHEEK  = 0xF7A8A0;   // 볼
+static const uint32_t C_BEAK   = 0xF2843A;   // 부리 · 발
+static const uint32_t C_YEL    = 0xF3CA58;   // 병아리 노랑 (강조)
+static const uint32_t C_SAGE   = 0xA9BC9C;
+static const uint32_t C_LINE   = 0xE3DCC4;   // 크림 위 선·빈 막대
+static const uint32_t C_MUTED  = 0x6B7F77;   // 크림 위 흐린 글자
+static const uint32_t C_BUS    = 0x3DAA5C;   // 노선 배지
 
 // ---------------------------------------------------------------------
 // 글자 쓰기. size 는 16 또는 24.
@@ -173,15 +189,38 @@ static void led(uint32_t color) {
   k10.rgb->write(-1, color);
 }
 
-// 짧은 소리. 숫자는 음 높이(Hz).
+// 소리 3단계 (가이드: 켜기 · 조용히 · 끄기). K10에는 음량 명령이 없어서 소리 길이·횟수로 나눈다.
+//   0 끄기 = 소리 없음 (화면·불빛만) · 1 조용히 = 짧은 소리 한 번 · 2 켜기 = 두 번
+//   밤(NIGHT_START_HOUR~NIGHT_END_HOUR)에는 NIGHT_MUTE 가 1이면 끄기와 같다. 알람만 ALARM_AT_NIGHT 로 따로 정한다.
+static uint8_t gSoundMode = SOUND_MODE_START;
+static bool isNight();                  // pet_mood.h 에 있다
 static unsigned long gLastBeepAt = 0;   // 펫이 자기 소리에 반응하지 않게
-static void beep(int freq) {
-  music.playTone(freq, 2000);
+
+static const char *soundModeName(uint8_t m) {
+  return m == 0 ? T("끄기", "OFF") : m == 1 ? T("조용히", "QUIET") : T("켜기", "ON");
+}
+
+static void playChirp(int freq, uint8_t mode) {
+  if (mode == 0) return;
+  music.playTone(freq, 2000);                       // 8000 = 한 박. 2000 = 짧게
+  if (mode == 2) music.playTone(freq * 5 / 4, 2000);
   gLastBeepAt = millis();
 }
 
-// 화면 아래 점들 (켜진 화면 수만큼). 지금 화면은 흰색.
-static void drawDots(const bool *enabled, int current) {
+// 짧은 소리. 숫자는 음 높이(Hz). 소리 단계와 밤을 따른다.
+static void beep(int freq) {
+  if (NIGHT_MUTE && isNight()) return;
+  playChirp(freq, gSoundMode);
+}
+
+// 알람 소리: 끄기여도 조용히로 울린다. 밤에는 ALARM_AT_NIGHT 가 1일 때만.
+static void alarmBeep(int freq) {
+  if (isNight() && !ALARM_AT_NIGHT) return;
+  playChirp(freq, gSoundMode == 0 ? 1 : gSoundMode);
+}
+
+// 화면 아래 점들 (켜진 화면 수만큼). 지금 화면은 흰색, 밝은 바탕(light)이면 딥그린.
+static void drawDots(const bool *enabled, int current, bool light = false) {
   int n = 0;
   for (int i = 0; i < SCR_COUNT; i++) if (enabled[i]) n++;
   if (n < 2) return;
@@ -189,14 +228,78 @@ static void drawDots(const bool *enabled, int current) {
   int x = (SCR_W - (n - 1) * gap) / 2;
   for (int i = 0; i < SCR_COUNT; i++) {
     if (!enabled[i]) continue;
-    fillCircle(x, SCR_H - 12, i == current ? 4 : 3, i == current ? C_WHITE : 0x3A3F48);
+    fillCircle(x, SCR_H - 12, i == current ? 4 : 3, i == current ? (light ? C_NIGHT : C_WHITE) : (light ? C_LINE : 0x3A3F48));
     x += gap;
   }
 }
+
+static String two(int n) { return (n < 10 ? "0" : "") + String(n); }
+
+// 모서리가 둥근 상자 (K10 그리기 함수에는 없어서 사각형 2개 + 원 4개로 그린다)
+static void roundRect(int x, int y, int w, int h, int r, uint32_t c) {
+  if (r * 2 > h) r = h / 2;
+  if (r * 2 > w) r = w / 2;
+  fillRect(x + r, y, w - 2 * r, h, c);
+  fillRect(x, y + r, w, h - 2 * r, c);
+  fillCircle(x + r, y + r, r, c);
+  fillCircle(x + w - 1 - r, y + r, r, c);
+  fillCircle(x + r, y + h - 1 - r, r, c);
+  fillCircle(x + w - 1 - r, y + h - 1 - r, r, c);
+}
+
+// 큰 숫자 (08:04 같은 시각). 한글 점 글꼴은 24 크기까지라 막대 7개로 숫자를 그린다.
+//   w·h = 숫자 한 개 크기, t = 굵기. 돌려주는 값 = 그린 너비
+static void drawSegDigit(int d, int x, int y, int w, int h, int t, uint32_t c) {
+  static const uint8_t SEG[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };   // abcdefg
+  uint8_t m = (d >= 0 && d <= 9) ? SEG[d] : 0x40;
+  int hh = h / 2;
+  if (d == 7) {                     // 7 은 비스듬한 선으로 (막대 7개로 그리면 "ㄱ" 처럼 보여서)
+    roundRect(x, y, w, t, t / 2, c);
+    line(x + w - t / 2, y + t / 2, x + w / 3, y + h - t / 2, c, t);
+    return;
+  }
+  if (m & 0x01) roundRect(x, y, w, t, t / 2, c);                     // a 위
+  if (m & 0x02) roundRect(x + w - t, y, t, hh + t / 2, t / 2, c);      // b 오른쪽 위
+  if (m & 0x04) roundRect(x + w - t, y + hh - t / 2, t, hh + t / 2, t / 2, c);   // c 오른쪽 아래
+  if (m & 0x08) roundRect(x, y + h - t, w, t, t / 2, c);               // d 아래
+  if (m & 0x10) roundRect(x, y + hh - t / 2, t, hh + t / 2, t / 2, c);   // e 왼쪽 아래
+  if (m & 0x20) roundRect(x, y, t, hh + t / 2, t / 2, c);              // f 왼쪽 위
+  if (m & 0x40) roundRect(x, y + hh - t / 2, w, t, t / 2, c);          // g 가운데
+}
+
+static int bigNumWidth(const String &s, int w, int t) {
+  int n = 0;
+  for (unsigned i = 0; i < s.length(); i++) n += s[i] == ':' ? t * 2 + 4 : w + t;
+  return n - t;
+}
+
+static void drawBigNum(const String &s, int cx, int y, int w, int h, int t, uint32_t c) {
+  int x = cx - bigNumWidth(s, w, t) / 2;
+  for (unsigned i = 0; i < s.length(); i++) {
+    char ch = s[i];
+    if (ch == ':') {
+      fillRect(x + 2, y + h / 3 - t / 2, t, t, c);
+      fillRect(x + 2, y + h * 2 / 3 - t / 2, t, t, c);
+      x += t * 2 + 4;
+    } else {
+      drawSegDigit(ch - '0', x, y, w, h, t, c);
+      x += w + t;
+    }
+  }
+}
+
+// 지금 몇 시 몇 분 (하루 중 분). 테스트 모드는 예시 시각을 쓴다. 모르면 -1
+static int gFakeClockMin = -1;
+static int nowMinOfDay() {
+  if (gFakeClockMin >= 0) return gFakeClockMin;
+  struct tm t;
+  if (!getLocalTime(&t, 0)) return -1;
+  return t.tm_hour * 60 + t.tm_min;
+}
+static String hhmm(int m) { m = ((m % 1440) + 1440) % 1440; return two(m / 60) + ":" + two(m % 60); }
 
 // 화면 맨 위 작은 이름표
 static void drawTag(const char *name) {
   text(name, 8, 6, C_GREY, 16);
 }
 
-static String two(int n) { return (n < 10 ? "0" : "") + String(n); }

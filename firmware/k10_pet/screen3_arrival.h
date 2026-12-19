@@ -1,59 +1,120 @@
-// 화면 3 · 도착과 나갈 시각 (만드는 순서 4번 + zegan-alerts 기능)
-// 고른 구간의 탈 노선만, 가장 빠른 차 3대와 "몇 시에 나가면 되는지"를 보여 준다.
-// 곧 나가야 하면 주황 불. A = 다음 구간 (구간이 하나면 새로 받기)
+// 화면 3 · 나갈 준비와 버스 곧 도착 (만드는 순서 4번 + zegan-alerts 기능, 디자인은 재간이 가이드 3단계)
+// 크림 바탕 카드: 구간 이름표 → 큰 "나갈 시각" → 남은 여유 막대 → 다음 차 2대 (노선 배지 + 남은 분)
+// 곧 나가야 하면(남는 분 < ARRIVAL_SOON_MIN) 노란 화면 "지금 나가요!" + 주황 불.
+// A = 다음 구간 (구간이 하나면 새로 받기)
 // 받아 오기·계산은 pet_trip.h 에 있다.
 #pragma once
 
 static int gArrMinDrawn = -2;
 
+// 노선 배지 ("7016", "2호선"). 돌려주는 값 = 너비
+static int routeBadge(int x, int y, const TripCar &c) {
+  String b = c.kind == 'B' ? c.name : (c.line.length() ? c.line : c.name);
+  if (b.length() == 0) b = c.kind == 'B' ? T("버스", "BUS") : T("전철", "TRAIN");
+  int w = textWidth(b, 16) + 16;
+  if (w < 44) w = 44;
+  roundRect(x, y, w, 22, 11, C_BUS);
+  textCenterAt(b, x + w / 2, y + 3, C_WHITE, 16);
+  return w;
+}
+
+// 배지 옆 설명 ("버스" 또는 "신도림행")
+static String routeRest(const TripCar &c) {
+  if (c.kind == 'B') return T("버스", "BUS");
+  return c.line.length() ? c.name : String("");
+}
+
+// 버스 곧 도착: 노란 화면, 큰 남은 분
+static void arrivalDrawSoon(const TripCar &c, int min) {
+  fillRect(0, 0, SCR_W, SCR_H, C_YEL);
+  drawTag(T("도착", "ARRIVAL"));
+  fillCircle(120, 112, 62, C_WHITE);
+  fillCircle(120, 112, 56, 0xFFF8E1);
+  drawBigNum(String(min < 1 ? 0 : min), 120, 82, 26, 46, 7, C_NIGHT);
+  textCenter(T("분 뒤 도착", "MIN LEFT"), 136, C_NIGHT, 16);
+  textCenter(T("지금 나가요!", "LEAVE NOW!"), 194, C_NIGHT, 24);
+  int bw = textWidth(routeRest(c), 16);
+  String b = c.kind == 'B' ? c.name : c.line;
+  int total = (textWidth(b, 16) + 16 < 44 ? 44 : textWidth(b, 16) + 16) + 8 + bw;
+  int x = (SCR_W - total) / 2;
+  int w = routeBadge(x, 228, c);
+  text(routeRest(c), x + w + 8, 231, C_NIGHT, 16);
+  roundRect(20, 264, 200, 32, 16, 0xFAE7A8);
+  textCenter(gRouteN > 1 ? T("A 다음 구간", "A NEXT ROUTE") : T("A 새로 받기", "A REFRESH"), 272, C_NIGHT, 16);
+}
+
 static void arrivalDraw() {
+  const TripRoute &r = gRoutes[gRouteCur];
+  bool ready = !(gTripLoading || (gTripAt == 0 && gTripError.length() == 0) || gTripRoute != gRouteCur);
+  LeavePick p;
+  if (ready && !gTripError.length()) p = leavePick();
+  bool soon = ready && !gTripError.length() && p.idx >= 0 && p.spare < ARRIVAL_SOON_MIN;
+  if (soon) {
+    const TripCar &c = gCars[p.idx];
+    arrivalDrawSoon(c, (carLeft(c) + 59) / 60);
+    led(C_ORANGE);
+    gArrMinDrawn = (carLeft(c) + 59) / 60;
+    return;
+  }
+
+  fillRect(0, 0, SCR_W, SCR_H, C_CREAM);
   drawTag(T("도착", "ARRIVAL"));
   if (gTripMock) text(T("시험용 정보", "TEST DATA"), 150, 6, C_AMBER, 16);
-  const TripRoute &r = gRoutes[gRouteCur];
-  text(r.label, 8, 30, C_WHITE, 16);
-  String walk = T("걸어서 " + String(r.walk) + "분", "WALK " + String(r.walk) + "M");
-  text(walk, SCR_W - 8 - textWidth(walk), 30, C_GREY, 16);
-  if (gRouteN > 1) text(String(gRouteCur + 1) + "/" + String(gRouteN), 110, 6, C_GREY, 16);
+  if (gRouteN > 1) text(String(gRouteCur + 1) + "/" + String(gRouteN), 110, 6, C_MUTED, 16);
 
-  if (gTripLoading || (gTripAt == 0 && gTripError.length() == 0) || gTripRoute != gRouteCur) {
-    textCenter(T("불러오는 중...", "LOADING..."), 130, C_GREY, 24);
+  // 구간 이름표 (가운데 둥근 칩)
+  String chip = r.label + T(" · 걸어서 ", " · WALK ") + String(r.walk) + T("분", "M");
+  int cw = textWidth(chip, 16) + 24;
+  if (cw > 224) cw = 224;
+  roundRect((SCR_W - cw) / 2, 28, cw, 24, 12, 0xE4EADF);
+  textCenter(chip, 32, C_NIGHT, 16);
+
+  if (!ready) {
+    textCenter(T("불러오는 중...", "LOADING..."), 130, C_MUTED, 24);
     gArrMinDrawn = -2;
     return;
   }
   if (gTripError.length()) {
-    textCenter(gTripError, 120, C_AMBER, 24);
-    textCenter(T("A: 다시 받기", "A: TRY AGAIN"), 268, C_GREY, 16);
+    textCenter(gTripError, 120, C_ORANGE, 24);
+    textCenter(T("A: 다시 받기", "A: TRY AGAIN"), 268, C_MUTED, 16);
     led(0x000000);
     gArrMinDrawn = -2;
     return;
   }
 
-  LeavePick p = leavePick();
-  int firstIdx = p.idx >= 0 ? p.idx : 0;
-  const TripCar &first = gCars[firstIdx];
-  int left = carLeft(first);
-  int min = (left + 59) / 60;
-  textCenter(carLabel(first), 62, C_GREY, 16);
-  String big = left <= 30 ? String(T("곧 도착", "NOW")) : String(min) + T("분", " MIN");
-  bool soon = p.idx >= 0 && p.spare < ARRIVAL_SOON_MIN;
-  textCenter(big, 92, soon ? C_ORANGE : C_WHITE, 24);
-  textCenter(big, 93, soon ? C_ORANGE : C_WHITE, 24);
-
-  // 그다음 차 (최대 2대)
-  int y = 132;
-  for (int i = 0; i < gCarN && y <= 152; i++) {
-    if (i == firstIdx) continue;
-    int l = carLeft(gCars[i]);
-    textCenter(carLabel(gCars[i]) + "  " + String((l + 59) / 60) + T("분", " MIN"), y, C_GREY, 16);
-    y += 20;
+  // 나갈 시각 (시간을 알면 큰 시각, 모르면 큰 남은 분)
+  textCenter(T("나갈 시각", "LEAVE AT"), 62, C_MUTED, 16);
+  int now = nowMinOfDay();
+  if (p.idx < 0) {
+    textCenter(leaveText(p), 100, C_ORANGE, 24);
+  } else if (now >= 0) {
+    drawBigNum(hhmm(now + p.spare), 120, 84, 24, 44, 7, C_NIGHT);
+  } else {
+    drawBigNum(String(p.spare), 120, 84, 24, 44, 7, C_NIGHT);
   }
+  textCenter(p.idx < 0 ? String(leaveMood(p)) : String(p.spare) + T("분 남았어요 · ", " MIN · ") + leaveMood(p), 138, C_NIGHT, 16);
+  // 남은 여유 막대 (15분 = 가득)
+  int spare = p.idx < 0 ? 0 : (p.spare > 15 ? 15 : p.spare);
+  roundRect(20, 162, 200, 8, 4, C_LINE);
+  if (spare > 0) roundRect(20, 162, 200 * spare / 15 < 8 ? 8 : 200 * spare / 15, 8, 4, C_YEL);
 
-  fillRect(20, 180, 200, 1, 0x3A3F48);
-  textCenter(leaveText(p), 194, soon ? C_ORANGE : C_GREEN, 24);
-  textCenter(leaveMood(p), 228, C_GREY, 16);
-  textCenter(gRouteN > 1 ? T("A: 다음 구간", "A: NEXT ROUTE") : T("A: 새로 받기", "A: REFRESH"), 268, C_GREY, 16);
-  led(soon ? C_ORANGE : 0x000000);
-  gArrMinDrawn = min;
+  // 다음 차 (최대 2대)
+  roundRect(14, 184, 212, 112, 16, C_LINE);
+  roundRect(15, 185, 210, 110, 15, C_WHITE);
+  int y = 196;
+  for (int i = 0; i < gCarN && i < 2; i++) {
+    const TripCar &c = gCars[i];
+    int w = routeBadge(28, y, c);
+    text(routeRest(c), 28 + w + 8, y + 3, C_NIGHT, 16);
+    int l = carLeft(c);
+    String mm = l <= 30 ? String(T("곧", "NOW")) : String((l + 59) / 60) + T("분", "M");
+    text(mm, 212 - textWidth(mm, 24), y - 2, i == p.idx ? C_NIGHT : C_MUTED, 24);
+    if (i == 0 && gCarN > 1) fillRect(28, y + 32, 184, 1, 0xF0EBDC);
+    y += 40;
+  }
+  textCenter(gRouteN > 1 ? T("A: 다음 구간", "A: NEXT ROUTE") : T("A: 새로 받기", "A: REFRESH"), 274, C_MUTED, 16);
+  led(0x000000);
+  gArrMinDrawn = p.idx >= 0 ? (carLeft(gCars[p.idx]) + 59) / 60 : -1;
 }
 
 static bool arrivalTick() {
@@ -64,7 +125,8 @@ static bool arrivalTick() {
   }
   if (gTripError.length() || gCarN == 0) return false;
   LeavePick p = leavePick();
-  int left = carLeft(gCars[p.idx >= 0 ? p.idx : 0]);
+  if (p.idx < 0) return gArrMinDrawn != -1;
+  int left = carLeft(gCars[p.idx]);
   // 1분 단위가 바뀔 때만 다시 그린다
   return (left + 59) / 60 != gArrMinDrawn;
 }
