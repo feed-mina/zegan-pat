@@ -91,3 +91,39 @@ static bool motionPoll(ShakeKind &shake, bool &postureChanged) {
   }
   return true;
 }
+
+// ---------------------------------------------------------------------
+// 소리 (박수·큰 소리). 마이크 값의 크기만 재고 버린다. 녹음하지 않는다.
+// 0.02초마다 읽어 0.1초 동안 가장 큰 값을 보고, 평소 크기보다 확 크면 "큰 소리"
+// ---------------------------------------------------------------------
+static unsigned long gSoundReadAt = 0, gSoundWinAt = 0, gSoundHitAt = 0;
+static int gSoundPeak = 0;
+static float gSoundBase = 0;
+
+static bool soundTick(unsigned long now) {
+#if SOUND_REACT
+  if (now - gSoundReadAt < 20) return false;
+  gSoundReadAt = now;
+  int v = k10.readMICData();
+  if (v < 0) v = -v;
+  if (v > gSoundPeak) gSoundPeak = v;
+  if (now - gSoundWinAt < 100) return false;
+  gSoundWinAt = now;
+  int peak = gSoundPeak;
+  gSoundPeak = 0;
+#if SOUND_DEBUG
+  static unsigned long dbgAt = 0;
+  static int dbgMax = 0;
+  if (peak > dbgMax) dbgMax = peak;
+  if (now - dbgAt >= 500) { dbgAt = now; Serial.printf("[sound] %d (base %.0f)\n", dbgMax, gSoundBase); dbgMax = 0; }
+#endif
+  bool own = now - gLastBeepAt < 1200;                  // 내 소리는 무시
+  bool hit = !own && peak > SOUND_LEVEL && peak > gSoundBase * 3 && now - gSoundHitAt > 6000;
+  if (!own) gSoundBase = gSoundBase * 0.95f + peak * 0.05f;   // 평소 크기를 천천히 따라감
+  if (hit) { gSoundHitAt = now; Serial.printf("[sound] hit %d\n", peak); }
+  return hit;
+#else
+  (void)now;
+  return false;
+#endif
+}

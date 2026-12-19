@@ -114,7 +114,8 @@ static void loadServerPlans() {
     r.type = (const char *)(p["type"] | "");
     r.target = (const char *)(p["target"] | "");
     if (!r.type.length() || !r.target.length()) continue;
-    r.label = "PLAN " + String(++n);   // 서버의 이름은 한글이라 화면에 안 보인다
+    ++n;
+    r.label = T(String((const char *)(p["name"] | "")), "PLAN " + String(n));   // 한글 글꼴이면 서버의 구간 이름 그대로
     r.walk = p["walk"] | 0;
     r.lead = p["lead"] | 1;
     for (JsonVariant k : p["keys"].as<JsonArray>()) {
@@ -164,7 +165,7 @@ static void tripFetch(int timeoutMs = 10000) {
   gTripError = "";
   if (gRouteN == 0) tripSetup();
   const TripRoute &r = gRoutes[gRouteCur];
-  if (!gWifiOk && !wifiConnect()) { gTripError = "NO WIFI"; gTripAt = millis(); gTripRoute = gRouteCur; return; }
+  if (!gWifiOk && !wifiConnect()) { gTripError = T("와이파이 없음", "NO WIFI"); gTripAt = millis(); gTripRoute = gRouteCur; return; }
 
   String url = String(ZEGAN_URL) + "/api/live/arrivals?type=" + r.type +
                (r.type == "subway" ? "&station=" : "&stop=") + urlEncode(r.target.c_str());
@@ -174,7 +175,7 @@ static void tripFetch(int timeoutMs = 10000) {
   gTripRoute = gRouteCur;
   gCarN = 0;
   if (code != 200) {
-    gTripError = code == 401 ? "WRONG PASSCODE" : code == -2 ? "BAD DATA" : "SERVER " + String(code);
+    gTripError = code == 401 ? T("암호가 틀려요", "WRONG PASSCODE") : code == -2 ? T("정보가 이상해요", "BAD DATA") : T("서버 오류 ", "SERVER ") + String(code);
     return;
   }
   gTripMock = String((const char *)(doc["mode"] | "")) == "mock";
@@ -201,7 +202,7 @@ static void tripFetch(int timeoutMs = 10000) {
     gCars[at] = c;
     if (gCarN < 3) gCarN++;
   }
-  if (gCarN == 0) gTripError = "NO RIDE NOW";
+  if (gCarN == 0) gTripError = T("지금 오는 차 없음", "NO RIDE NOW");
 }
 
 // 받은 뒤 흐른 만큼 뺀 남은 초
@@ -218,6 +219,11 @@ static bool isAscii(const String &s) {
 }
 
 static String carLabel(const TripCar &c) {
+#if KOREAN_TEXT
+  // 한글 글꼴이면 서버가 준 이름 그대로: "버스 7016", "2호선 신도림행"
+  if (c.kind == 'B') return "버스 " + c.name;
+  return c.line.length() ? c.line + " " + c.name : c.name;
+#endif
   if (c.kind == 'B') return isAscii(c.name) && c.name.length() ? "BUS " + c.name : String("BUS");
   String out;
   const char *l = c.line.c_str();
@@ -249,22 +255,22 @@ static LeavePick leavePick() {
 
 // "LEAVE 18:05" (시간을 모르면 "LEAVE IN 5 MIN")
 static String leaveText(const LeavePick &p) {
-  if (p.idx < 0) return "MISSED, WAIT NEXT";
-  if (p.spare <= 1) return "LEAVE NOW!";
+  if (p.idx < 0) return T("놓쳤어, 다음 차!", "MISSED, WAIT NEXT");
+  if (p.spare <= 1) return T("지금 나가!", "LEAVE NOW!");
   struct tm t;
   if (getLocalTime(&t, 0)) {
     int m = t.tm_hour * 60 + t.tm_min + p.spare;
     m %= 24 * 60;
-    return "LEAVE " + two(m / 60) + ":" + two(m % 60);
+    return T(two(m / 60) + ":" + two(m % 60) + "에 나가요", "LEAVE " + two(m / 60) + ":" + two(m % 60));
   }
-  return "LEAVE IN " + String(p.spare) + " MIN";
+  return T(String(p.spare) + "분 뒤 나가요", "LEAVE IN " + String(p.spare) + " MIN");
 }
 
 static const char *leaveMood(const LeavePick &p) {
-  if (p.idx < 0) return "TAKE THE NEXT ONE";
-  if (p.spare <= 1) return "GO GO GO!";
-  if (p.spare <= 4) return "GET READY";
-  return "TAKE YOUR TIME";
+  if (p.idx < 0) return T("다음 차 타요", "TAKE THE NEXT ONE");
+  if (p.spare <= 1) return T("얼른얼른!", "GO GO GO!");
+  if (p.spare <= 4) return T("슬슬 준비해요", "GET READY");
+  return T("여유 있어요", "TAKE YOUR TIME");
 }
 
 // ---------------------------------------------------------------------
