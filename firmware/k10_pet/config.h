@@ -48,10 +48,39 @@
 #define TALK_SECONDS   5              // 클로드 대화에서 A를 누른 뒤 듣는 길이
 
 // ---------------------------------------------------------------------
-// 6. 표정 화면 센서 기준값 (판마다 다를 수 있다. 시리얼 모니터 숫자를 보고 맞춘다)
+// 6. 표정 화면 (가이드 2판 1~4단계) 기준값. 모두 제안값이라 써 보며 맞춘다.
+//    MOTION_DEBUG 를 1로 하면 시리얼 모니터에 기울기·흔들림 숫자가 0.5초마다 나온다.
 // ---------------------------------------------------------------------
-#define DARK_LUX        15            // 밝기 값이 이보다 낮으면 졸린 얼굴
-#define SHAKE_STRENGTH  1400          // 흔들림 값이 이보다 크면 깜짝 놀란 얼굴
+#define DARK_LUX          15     // 밝기 값이 이보다 낮으면 어두운 방 → 졸림
+
+// 흔들기와 자세 (단위: 중력 1배 = 1.0)
+#define HARD_SHAKE_G      1.2    // 순수 흔들림이 이 이상이면 "세게" → 깜짝 (2초 동안 다시 안 놀람)
+#define GENTLE_SHAKE_MIN  0.25   // 이 사이가 "살살"
+#define GENTLE_SHAKE_MAX  0.8
+#define GENTLE_SHAKE_COUNT 5     // 살살이 1.5초 안 간격으로 이만큼 이어지면 스르르 잠
+#define UPSIDE_DOWN_Y    -0.7    // 세로 값이 이보다 작으면 뒤집힘. 바로 세웠을 때 y 가 −1 근처로 나오면 0.7 로 바꾼다
+#define LYING_FLAT_Z      0.8    // 앞뒤 값의 크기가 이보다 크면 눕힘
+#define MOTION_DEBUG      0
+
+// 방 날씨 (온도 ℃ · 습도 %)
+#define HOT_C             28     // 넘으면 땀방울, 기분이 조금씩 내려감
+#define COLD_C            18     // 아래면 덜덜, 파란 불, 에너지가 빨리 줄어듦
+#define HUMID_PCT         70     // 넘으면 축 처진 눈
+#define COMFY_T_LOW       20     // 이 온도·습도 안이면 콧노래
+#define COMFY_T_HIGH      26
+#define COMFY_H_LOW       40
+#define COMFY_H_HIGH      60
+
+// 시간 (분). FAST_TEST 를 1로 하면 아래 시간이 모두 1~2분으로 줄어 바로 시험해 볼 수 있다.
+#define FAST_TEST         0
+#define PET_TICK_MIN      10     // 기분·에너지가 저절로 바뀌는 간격
+#define QUIET_MIN         5      // 이만큼 아무것도 안 하면 기지개·꾸벅꾸벅
+#define BIG_EVENT_MIN_MIN 15     // 벌레 쫓기·혼잣말·콧노래 사이 간격 (최소~최대)
+#define BIG_EVENT_MAX_MIN 40
+#define NIGHT_START_HOUR  23     // 이 시각부터 (시간을 알 때만) 소리·혼잣말 끔, 자는 얼굴
+#define NIGHT_END_HOUR    8
+
+#define SHOW_PET_BARS     1      // 1 = 화면 맨 위에 기분·에너지 막대를 보인다
 
 // ---------------------------------------------------------------------
 // 7. 가사 큐브 단어 (영어·숫자만 화면에 보인다. 한 칸에 한 단어)
