@@ -1,0 +1,13 @@
+# 비밀 값은 올리지 않는다
+firmware/k10_pet/secrets.h
+pi5/.env
+
+# 파이썬
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 기타
+.DS_Store
+build/

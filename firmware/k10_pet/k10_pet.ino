@@ -1,0 +1,184 @@
+// =====================================================================
+// K10 AI 펫 · 본 프로그램
+// 화면 6개 (표정 · 시계와 방 날씨 · 도착 · 녹음기 · 클로드 대화 · 가사 큐브)
+// 버튼 2개: B = 다음 화면 (1초 길게 = 표정 화면으로), A = 지금 화면의 일
+//
+// 설정은 config.h, 비밀 값은 secrets.h (secrets.example.h 를 복사해서 만든다)
+// Arduino IDE 설정과 올리는 순서는 저장소의 README.md 를 본다.
+// =====================================================================
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <SD.h>
+#include <time.h>
+#include <ArduinoJson.h>
+#include "unihiker_k10.h"
+
+#include "config.h"
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#include "secrets.example.h"
+#if BUILD_STEP >= 2
+#error "secrets.h 가 없습니다. secrets.example.h 를 복사해 secrets.h 로 이름을 바꾸고 와이파이 값을 채우세요."
+#endif
+#endif
+
+UNIHIKER_K10 k10;
+Music music;
+static bool gSdOk = false;   // 메모리 카드를 읽을 수 있나
+
+#include "pet_common.h"
+#include "pet_net.h"
+#include "screen1_face.h"
+#include "screen2_clock.h"
+#include "screen3_arrival.h"
+#include "screen4_recorder.h"
+#include "screen5_talk.h"
+#include "screen6_lyrics.h"
+
+// ---------------------------------------------------------------------
+// 어떤 화면을 켤지: config.h 의 BUILD_STEP 에 따라 정한다
+// ---------------------------------------------------------------------
+static bool gEnabled[SCR_COUNT];
+static int gCur = SCR_FACE;
+static bool gDirty = true;      // 다시 그려야 하나
+static bool gCanSwitch = false; // B로 넘기기가 켜졌나 (3단계부터)
+
+static void decideScreens() {
+  for (int i = 0; i < SCR_COUNT; i++) gEnabled[i] = false;
+  if (BUILD_STEP <= 1) { gEnabled[SCR_FACE] = true; gCur = SCR_FACE; return; }
+  if (BUILD_STEP == 2) { gEnabled[SCR_CLOCK] = true; gCur = SCR_CLOCK; return; }
+  gCanSwitch = true;
+  gEnabled[SCR_FACE] = true;
+  gEnabled[SCR_CLOCK] = true;
+  if (BUILD_STEP >= 4) gEnabled[SCR_ARRIVAL] = true;
+  if (BUILD_STEP >= 5 && HAS_SD_CARD) gEnabled[SCR_RECORDER] = true;   // 카드가 없으면 건너뜀
+  if (BUILD_STEP >= 6) gEnabled[SCR_TALK] = true;
+  if (BUILD_STEP >= 7) gEnabled[SCR_LYRICS] = true;
+  gCur = SCR_FACE;
+}
+
+static void enterScreen(int id) {
+  gCur = id;
+  led(0x000000);
+  if (id == SCR_ARRIVAL) arrivalEnter();
+  if (id == SCR_RECORDER) recorderEnter();
+  gDirty = true;
+  Serial.printf("[screen] %d\n", id);
+}
+
+static void nextScreen() {
+  for (int k = 1; k <= SCR_COUNT; k++) {
+    int id = (gCur + k) % SCR_COUNT;
+    if (gEnabled[id]) { enterScreen(id); return; }
+  }
+}
+
+// ---------------------------------------------------------------------
+// 버튼: 눌림 신호는 짧게 기록만 하고, 실제 일은 loop 에서 한다
+// ---------------------------------------------------------------------
+static volatile bool gPressA = false;
+static volatile bool gShortB = false, gLongB = false;
+static volatile unsigned long gBDownAt = 0;
+
+void onA() { gPressA = true; }
+void onBDown() { gBDownAt = millis(); }
+void onBUp() {
+  if (gBDownAt == 0) return;
+  unsigned long held = millis() - gBDownAt;
+  gBDownAt = 0;
+  if (held >= 1000) gLongB = true; else gShortB = true;
+}
+
+static void drawCurrent() {
+  clearScreen();
+  switch (gCur) {
+    case SCR_FACE:     faceDraw(); break;
+    case SCR_CLOCK:    clockDraw(); break;
+    case SCR_ARRIVAL:  arrivalDraw(); break;
+    case SCR_RECORDER: recorderDraw(); break;
+    case SCR_TALK:     talkDraw(); break;
+    case SCR_LYRICS:   lyricsDraw(); break;
+  }
+  drawDots(gEnabled, gCur);
+  k10.canvas->updateCanvas();
+  gDirty = false;
+}
+
+void setup() {
+  Serial.begin(115200);
+  k10.begin();
+  k10.initScreen(2);           // 세로 방향 (가로 240 × 세로 320)
+  k10.creatCanvas();
+  k10.setScreenBackground(C_BG);
+  k10.rgb->brightness(5);
+  led(0x000000);
+  randomSeed(micros());
+
+  decideScreens();
+  faceSetup();
+
+#if HAS_SD_CARD
+  k10.initSDFile();
+  gSdOk = SD.begin(21) || SD.begin();   // 다른 K10 예제들이 쓰는 방법. 21번은 카드 칸 선택 핀으로 쓰인다.
+  Serial.println(gSdOk ? "[sd] ok" : "[sd] failed");
+#endif
+
+  if (BUILD_STEP >= 2) {
+    clearScreen();
+    textCenter("CONNECTING WIFI...", 150, C_GREY, 16);
+    k10.canvas->updateCanvas();
+    if (wifiConnect()) timeSync();
+  }
+
+  k10.buttonA->setPressedCallback(onA);
+  if (gCanSwitch) {
+    k10.buttonB->setPressedCallback(onBDown);
+    k10.buttonB->setUnPressedCallback(onBUp);
+  }
+  enterScreen(gCur);
+}
+
+void loop() {
+  // 1) 버튼 처리
+  if (gLongB) { gLongB = false; gShortB = false; enterScreen(SCR_FACE); }
+  if (gShortB) { gShortB = false; nextScreen(); }
+  if (gPressA) {
+    gPressA = false;
+    switch (gCur) {
+      case SCR_FACE:     faceActionA(); break;
+      case SCR_CLOCK:    clockActionA(); break;
+      case SCR_ARRIVAL:  arrivalActionA(); break;
+      case SCR_RECORDER: recorderActionA(); break;
+      case SCR_TALK:     talkActionA(); break;
+      case SCR_LYRICS:   lyricsActionA(); break;
+    }
+    gDirty = true;
+  }
+  // 버튼을 누른 직후에는 먼저 그려서 반응을 바로 보여 준다
+  if (gDirty) { drawCurrent(); delay(10); return; }
+
+  // 2) 화면마다 할 일 (센서 읽기, 시간 지나기, 새로 받기)
+  bool changed = false;
+  switch (gCur) {
+    case SCR_FACE:     changed = faceTick(); break;
+    case SCR_CLOCK:    changed = clockTick(); break;
+    case SCR_ARRIVAL:  changed = arrivalTick(); break;
+    case SCR_RECORDER: changed = recorderTick(); break;
+    case SCR_TALK:     changed = talkTick(); break;
+    case SCR_LYRICS:   changed = lyricsTick(); break;
+  }
+  if (changed) drawCurrent();
+
+  // 와이파이가 끊겼으면 30초마다 다시 붙어 본다
+  static unsigned long lastWifiTry = 0;
+  if (BUILD_STEP >= 2 && WiFi.status() != WL_CONNECTED && millis() - lastWifiTry > 30000) {
+    lastWifiTry = millis();
+    gWifiOk = false;
+    WiFi.reconnect();
+  } else if (WiFi.status() == WL_CONNECTED) {
+    gWifiOk = true;
+  }
+  delay(20);
+}
