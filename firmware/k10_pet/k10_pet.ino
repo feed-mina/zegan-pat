@@ -2,6 +2,7 @@
 // K10 AI 펫 · 본 프로그램
 // 화면 6개 (표정 · 시계와 방 날씨 · 도착 · 녹음기 · 클로드 대화 · 가사 큐브)
 // 버튼 2개: B = 다음 화면 (1초 길게 = 표정 화면으로), A = 지금 화면의 일
+// 표정 화면은 가이드 2판 1~4단계 (얼굴 9개·깜빡임·딴짓, 기분·에너지, 방 날씨, 자세·흔들기, 큰 이벤트)
 //
 // 설정은 config.h, 비밀 값은 secrets.h (secrets.example.h 를 복사해서 만든다)
 // Arduino IDE 설정과 올리는 순서는 저장소의 README.md 를 본다.
@@ -30,6 +31,9 @@ static bool gSdOk = false;   // 메모리 카드를 읽을 수 있나
 
 #include "pet_common.h"
 #include "pet_net.h"
+#include "pet_mood.h"        // 기분·에너지·방 날씨 (모든 화면이 같이 씀)
+#include "motion_sensor.h"   // 흔들기·자세
+#include "face_display.h"    // 얼굴 그리기
 #include "screen1_face.h"
 #include "screen2_clock.h"
 #include "screen3_arrival.h"
@@ -62,6 +66,7 @@ static void decideScreens() {
 static void enterScreen(int id) {
   gCur = id;
   led(0x000000);
+  if (id == SCR_FACE) faceEnter();
   if (id == SCR_ARRIVAL) arrivalEnter();
   if (id == SCR_RECORDER) recorderEnter();
   gDirty = true;
@@ -114,7 +119,7 @@ void setup() {
   k10.setScreenBackground(C_BG);
   k10.rgb->brightness(5);
   led(0x000000);
-  randomSeed(micros());
+  randomSeed(esp_random());     // ESP32 칩의 무작위 숫자
 
   decideScreens();
   faceSetup();
@@ -154,12 +159,15 @@ void loop() {
       case SCR_TALK:     talkActionA(); break;
       case SCR_LYRICS:   lyricsActionA(); break;
     }
-    gDirty = true;
+    if (gCur != SCR_FACE) gDirty = true;   // 표정 화면은 바뀐 구역만 스스로 다시 그린다
   }
   // 버튼을 누른 직후에는 먼저 그려서 반응을 바로 보여 준다
   if (gDirty) { drawCurrent(); delay(10); return; }
 
-  // 2) 화면마다 할 일 (센서 읽기, 시간 지나기, 새로 받기)
+  // 2) 펫의 기분·에너지·방 날씨는 어느 화면에 있든 계속 돈다
+  petBackgroundTick();
+
+  // 3) 화면마다 할 일 (센서 읽기, 시간 지나기, 새로 받기)
   bool changed = false;
   switch (gCur) {
     case SCR_FACE:     changed = faceTick(); break;

@@ -54,6 +54,12 @@ static void fillCircle(int x, int y, int r, uint32_t c) {
   k10.canvas->canvasCircle(x, y, r, dim(c), dim(c), true);
 }
 
+// 선 긋기. w 는 굵기
+static void line(int x1, int y1, int x2, int y2, uint32_t c, int w = 4) {
+  k10.canvas->canvasSetLineWidth(w);
+  k10.canvas->canvasLine(x1, y1, x2, y2, dim(c));
+}
+
 // 화면 전체 지우기
 static void clearScreen() {
   k10.canvas->canvasClear();

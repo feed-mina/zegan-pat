@@ -2,9 +2,8 @@
 // 시간은 인터넷에서 맞추고, 온도·습도는 판 위 센서(AHT20)에서 읽는다. A = 화면 밝기
 #pragma once
 
-static AHT20 aht20;
-static float gTemp = NAN, gHum = NAN;
-static unsigned long gClockReadAt = 0;
+// 온도·습도 값(gTemp, gHum)은 pet_mood.h 가 5초마다 읽어 둔다
+static uint16_t gClockRoomShown = 0xFFFF;
 static int gClockMinDrawn = -1;
 
 static void clockDraw() {
@@ -24,6 +23,7 @@ static void clockDraw() {
   }
 
   fillRect(20, 170, 200, 1, 0x3A3F48);
+  gClockRoomShown = gRoomVersion;
   if (!isnan(gTemp)) {
     text("TEMP", 30, 190, C_GREY, 16);
     text(String(gTemp, 1) + " C", 30, 212, C_WHITE, 24);
@@ -37,15 +37,7 @@ static void clockDraw() {
 }
 
 static bool clockTick() {
-  unsigned long now = millis();
-  bool changed = false;
-  if (gClockReadAt == 0 || now - gClockReadAt >= 5000) {
-    gClockReadAt = now;
-    float t = aht20.getData(AHT20::eAHT20TempC);
-    float h = aht20.getData(AHT20::eAHT20HumiRH);
-    if (fabs(t - gTemp) >= 0.1 || isnan(gTemp)) changed = true;
-    gTemp = t; gHum = h;
-  }
+  bool changed = gRoomVersion != gClockRoomShown;
   struct tm tm;
   if (getLocalTime(&tm, 0) && tm.tm_min != gClockMinDrawn) changed = true;
   return changed;
