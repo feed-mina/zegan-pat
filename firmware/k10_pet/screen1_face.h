@@ -23,6 +23,19 @@ static Face gReact = F_HAPPY;
 static unsigned long gReactUntil = 0;
 static const char *gReactCaption = "";
 static uint32_t gReactLed = 0;
+static bool gReactHearts = false;     // 반응 중 하트 눈
+static int gReactDx = 0;              // 반응 중 눈을 옆으로 (소리 난 쪽 보기)
+
+// 나랑 주고받기
+#if FAST_TEST
+static const unsigned long MISS_MS = 2 * MIN_MS;
+#else
+static const unsigned long MISS_MS = MISS_MIN * MIN_MS;
+#endif
+static unsigned long gLastTouchAt = 0;   // 마지막으로 만진(쓰다듬기·들기) 시각
+static unsigned long gLastPetAt = 0;
+static int gPetStreak = 0;
+static int gMornDay = -1, gEveDay = -1;
 
 static Face gShown = F_COUNT;            // 마지막으로 그린 얼굴
 static Room gRoomShown = ROOM_UNKNOWN;
@@ -52,7 +65,10 @@ static unsigned long gNextQuietAt = 0, gNextBigAt = 0;
 static const char *gBubble = "";
 static String gRunCaption = "";          // 나갈 때 알림 글 ("LEAVE NOW! BUS 7016")
 static bool gRunBlink = false;
-static const char *TALK_LINES[] = { "HMM...", "IS IT SNACK TIME?", "I'M A BIT BORED", "WHERE DID YOU GO?", "LA LA LA" };
+static const char *TALK_LINES[] = {
+  T("음... 심심해", "I'M A BIT BORED"), T("간식 시간인가?", "IS IT SNACK TIME?"), T("오늘 뭐 했어?", "WHAT DID YOU DO TODAY?"),
+  T("나 좀 봐 줘~", "LOOK AT ME~"), T("랄라라~", "LA LA LA"), T("같이 놀래?", "WANNA PLAY?"),
+};
 static const int TALK_N = sizeof(TALK_LINES) / sizeof(TALK_LINES[0]);
 
 // ---------------------------------------------------------------------
@@ -92,16 +108,34 @@ static void noteInput(unsigned long now) {
 
 static void cancelEvent() { gEvent = EX_NONE; }
 
+// 오래 안 만지다가 만졌나 (보고 싶었어). 부르면 마지막으로 만진 시각을 지금으로
+static bool touchMissed(unsigned long now) {
+  bool missed = gLastTouchAt != 0 && now - gLastTouchAt >= MISS_MS;
+  gLastTouchAt = now;
+  return missed;
+}
+
+// 오늘 아침·저녁 첫 만남이면 인사말, 아니면 nullptr (시간을 알 때만)
+static const char *greetingNow() {
+#if GREETINGS
+  struct tm t;
+  if (!getLocalTime(&t, 0)) return nullptr;
+  if (t.tm_hour >= 6 && t.tm_hour < 11 && gMornDay != t.tm_yday) { gMornDay = t.tm_yday; return T("좋은 아침! 잘 잤어?", "GOOD MORNING!"); }
+  if (t.tm_hour >= 18 && t.tm_hour < 23 && gEveDay != t.tm_yday) { gEveDay = t.tm_yday; return T("오늘도 수고했어!", "WELCOME BACK!"); }
+#endif
+  return nullptr;
+}
+
 // ---------------------------------------------------------------------
 // 화면에 그릴 장면 만들기
 // ---------------------------------------------------------------------
 static const char *captionFor(const Look &L) {
   switch (L.extra) {
-    case EX_STRETCH: return "STREEETCH~";
-    case EX_NOD:     return "ZZ... HUH?";
-    case EX_BUG:     return "A BUG!";
-    case EX_HUM:     return "HUM HUM ~";
-    case EX_YAWN:    return "YAWN~";
+    case EX_STRETCH: return T("으라차차~ 기지개", "STREEETCH~");
+    case EX_NOD:     return T("꾸벅... 앗, 안 졸았어", "ZZ... HUH?");
+    case EX_BUG:     return T("어? 벌레다!", "A BUG!");
+    case EX_HUM:     return T("흥얼흥얼~", "HUM HUM ~");
+    case EX_YAWN:    return T("하아암~", "YAWN~");
     case EX_RUN:     return gRunCaption.c_str();
     case EX_TALK:    return "";
     default: break;
@@ -109,23 +143,25 @@ static const char *captionFor(const Look &L) {
   if (gReactUntil) return gReactCaption;
   if (L.face == F_HAPPY || L.face == F_CURIOUS) {
     switch (L.room) {
-      case ROOM_HOT:   return "SO HOT...";
-      case ROOM_HUMID: return "SO STICKY...";
-      case ROOM_COLD:  return "BRRR...";
-      case ROOM_COMFY: return "NICE ROOM ~";
+      case ROOM_HOT:   return T("너무 더워...", "SO HOT...");
+      case ROOM_HUMID: return T("끈적끈적해...", "SO STICKY...");
+      case ROOM_COLD:  return T("추워... 덜덜", "BRRR...");
+      case ROOM_COMFY: return T("방이 딱 좋아~", "NICE ROOM ~");
       default: break;
     }
   }
   switch (L.face) {
-    case F_HAPPY:     return gSawFace ? "HAPPY TO SEE YOU" : "HAPPY";
-    case F_SURPRISED: return "WHOA!";
-    case F_SLEEPY:    return gPosture == POSTURE_LYING_FLAT ? "GOOD NIGHT" : "SLEEPY";
-    case F_GRUMPY:    return "HMPH";
+    case F_HAPPY:     return gSawFace ? T("앗, 너다! 반가워", "HAPPY TO SEE YOU") : T("기분 최고야!", "HAPPY");
+    case F_SURPRISED: return T("깜짝이야!", "WHOA!");
+    case F_SLEEPY:
+      if (gPosture == POSTURE_LYING_FLAT || isNight()) return T("잘 자~ 쿨쿨", "GOOD NIGHT");
+      return gBaseFromEnergy ? T("힘이 없어...", "SO TIRED...") : T("졸려...", "SLEEPY");
+    case F_GRUMPY:    return T("흥, 기분 별로야", "HMPH");
     case F_SHY:       return "...";
-    case F_LISTENING: return "LISTENING";
-    case F_THINKING:  return "HMM?";
-    case F_DIZZY:     return "DIZZY...";
-    default:          return "HELLO";
+    case F_LISTENING: return T("듣고 있어", "LISTENING");
+    case F_THINKING:  return T("음... 생각 중", "HMM?");
+    case F_DIZZY:     return T("어지러워~ 내려 줘", "DIZZY...");
+    default:          return T("안녕! 나 여기 있어", "HELLO");
   }
 }
 
@@ -136,6 +172,8 @@ static Look buildLook() {
   L.room = gRoom;
   L.dimmed = gPosture == POSTURE_LYING_FLAT;
   L.closed = gBlinking;
+  L.hearts = gReactUntil && gReactHearts;
+  if (gReactUntil) L.dx = gReactDx;
   L.extra = gEvent != EX_NONE ? gEvent : (gIdle == IDLE_YAWN ? EX_YAWN : EX_NONE);
   if (gIdle == IDLE_LOOK_LEFT) L.dx = -12;
   if (gIdle == IDLE_LOOK_RIGHT) L.dx = 12;
@@ -202,8 +240,10 @@ static Face decideBase() {
   return F_CURIOUS;
 }
 
-static void startReaction(Face f, unsigned long ms, const char *caption, uint32_t ledColor) {
+static void startReaction(Face f, unsigned long ms, const char *caption, uint32_t ledColor, bool hearts = false, int dx = 0) {
   unsigned long now = millis();
+  gReactHearts = hearts;
+  gReactDx = dx;
   gReact = f;
   gReactUntil = now + ms;
   gReactCaption = caption;
@@ -378,21 +418,35 @@ static bool faceTick() {
   if (motionPoll(shake, postureChanged)) {
     if (shake == SHAKE_HARD) {
       changeMood(-10);
-      startReaction(F_SURPRISED, 1500, "WHOA!", C_AMBER);
+      startReaction(F_SURPRISED, 1500, T("깜짝이야! 살살 해", "WHOA!"), C_AMBER);
       petBeep(880);
       needFace = true;
     } else if (shake == SHAKE_LULLED) {
       changeMood(+3);
-      startReaction(F_SLEEPY, 8000, "ZZZ...", 0x000000);   // 아기 어르듯 → 스르르 잠
+      startReaction(F_SLEEPY, 8000, T("스르르... 쿨쿨", "ZZZ..."), 0x000000);   // 아기 어르듯 → 스르르 잠
       needFace = true;
     }
     if (postureChanged) {
+      bool wasLying = gLyingFlat;
       noteInput(now);
       cancelEvent();
       gLyingFlat = gPosture == POSTURE_LYING_FLAT;
       if (gPosture == POSTURE_UPSIDE_DOWN) changeMood(-5);
+      if (gPosture == POSTURE_NORMAL && wasLying) {   // 눕혀 둔 펫을 들어 올림
+        bool missed = touchMissed(now);
+        const char *greet = greetingNow();
+        if (missed) { changeMood(+5); startReaction(F_HAPPY, 2500, T("보고 싶었어!", "I MISSED YOU!"), C_PINK, true); }
+        else if (greet) startReaction(F_HAPPY, 2500, greet, C_PINK);
+        else startReaction(F_HAPPY, 1500, T("안녕! 깼어", "HI! I'M UP"), 0x000000);
+      }
       needFace = true;
     }
+  }
+
+  // 1-1) 박수·큰 소리 → 소리 난 쪽을 봄
+  if (soundTick(now) && !gReactUntil && gEvent == EX_NONE && !quietNow() && gPosture == POSTURE_NORMAL) {
+    startReaction(F_SURPRISED, 1500, T("응? 무슨 소리야?", "WHAT WAS THAT?"), 0x000000, false, random(0, 2) ? 12 : -12);
+    needFace = true;
   }
 
 #if USE_CAMERA_FACE
@@ -447,15 +501,37 @@ static bool faceTick() {
 static void faceActionA() {
   if (gameActive()) { gameOnA(); return; }   // 게임 중 A = 가위 (또는 "놀자" 수락)
   if (gEvent == EX_RUN) {                     // 나갈 때 알림을 봤다는 표시
-    startReaction(F_HAPPY, 1500, "OK, GO GO!", C_GREEN);
+    startReaction(F_HAPPY, 1500, T("응, 다녀와!", "OK, GO GO!"), C_GREEN);
     showFace(false);
     return;
   }
-  changeMood(+5);
-  startReaction(F_HAPPY, 1500, "THAT FEELS NICE", C_PINK);
+  unsigned long now = millis();
+  bool missed = touchMissed(now);
+  gPetStreak = (gLastPetAt != 0 && now - gLastPetAt <= PET_STREAK_MS) ? gPetStreak + 1 : 1;
+  gLastPetAt = now;
+  const char *greet = greetingNow();
+  static const char *NICE[] = { T("좋아!", "THAT FEELS NICE"), T("헤헤, 간지러워", "HEHE"), T("기분 좋아~", "I LIKE THAT") };
+
+  if (missed) {                         // 오래 안 만지다가 다시 만짐
+    changeMood(+5);
+    startReaction(F_HAPPY, 2500, T("보고 싶었어!", "I MISSED YOU!"), C_PINK, true);
+  } else if (greet) {                   // 아침·저녁 첫 만남
+    changeMood(+5);
+    startReaction(F_HAPPY, 2500, greet, C_PINK);
+  } else if (gPetStreak >= 5) {         // 연속 쓰다듬기 5번 넘게
+    changeMood(+2);
+    startReaction(F_HAPPY, 2000, T("너무 좋아!! 사랑해", "I LOVE IT!!"), C_PINK, true);
+  } else if (gPetStreak >= 3) {         // 연속 3~4번
+    changeMood(+2);
+    startReaction(F_HAPPY, 1800, T("더 해 줘~", "MORE PLEASE~"), C_PINK, true);
+  } else {
+    changeMood(+5);
+    startReaction(gMoodVal < 25 ? F_SHY : F_HAPPY, 1500, NICE[random(0, 3)], C_PINK);
+  }
   showFace(false);
-  petBeep(784);
-  petBeep(1047);
+  int base = 784 + (gPetStreak > 5 ? 5 : gPetStreak) * 60;   // 연속일수록 소리가 높아짐
+  petBeep(base);
+  petBeep(base + 263);
 }
 
 // B 짧게 (게임 중일 때만 본 프로그램이 넘겨 준다): 보, 또는 "다음에"
@@ -468,7 +544,7 @@ static void faceActionB() {
 static void faceLeaveAlert(const String &label) {
   gameCancel();
   gReactUntil = 0;
-  gRunCaption = "LEAVE NOW! " + label;
+  gRunCaption = T("지금 나가야 해! ", "LEAVE NOW! ") + label;
   gRunBlink = true;
   startEvent(EX_RUN, 8000);
   noteInput(millis());

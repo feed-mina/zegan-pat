@@ -39,10 +39,10 @@ static int handBeats(Hand a, Hand b) {
 
 static const char *handName(Hand h) {
   switch (h) {
-    case HAND_ROCK:     return "ROCK";
-    case HAND_PAPER:    return "PAPER";
-    case HAND_SCISSORS: return "SCISSORS";
-    default:            return "TOO LATE";
+    case HAND_ROCK:     return T("바위", "ROCK");
+    case HAND_PAPER:    return T("보", "PAPER");
+    case HAND_SCISSORS: return T("가위", "SCISSORS");
+    default:            return T("늦었어!", "TOO LATE");
   }
 }
 
@@ -75,34 +75,33 @@ static void gameDraw() {
   unsigned long now = millis();
   if (gGame == G_ASK) {
     // 웃는 얼굴 + 말풍선
-    Look L; L.face = F_HAPPY; L.extra = EX_TALK; L.bubble = "LET'S PLAY? A = YES";
-    L.caption = "B = MAYBE LATER";
+    Look L; L.face = F_HAPPY; L.extra = EX_TALK; L.bubble = T("놀자! A 좋아 · B 다음에", "PLAY? A YES / B LATER");
     drawFaceAll(L);
     unsigned long left = now - gGameAt < ASK_MS ? ASK_MS - (now - gGameAt) : 0;
-    fillRect(20, 288, 200 * left / ASK_MS, 4, C_PINK);
+    fillRect(20, 293, 200 * left / ASK_MS, 3, C_PINK);
   } else {
-    textCenter("ROUND " + String(gRound), 40, C_GREY, 16);
-    textCenter("YOU " + String(gMeWins) + " : " + String(gPetWins) + " PET", 62, C_WHITE, 24);
-    text("YOU", 44, 100, C_GREY, 16);
-    text("PET", 168, 100, C_GREY, 16);
+    textCenter(T(String(gRound) + "번째 판", "ROUND " + String(gRound)), 40, C_GREY, 16);
+    textCenter(T("나 ", "YOU ") + String(gMeWins) + " : " + String(gPetWins) + T(" 펫", " PET"), 62, C_WHITE, 24);
+    textCenterAt(T("나", "YOU"), 60, 100, C_GREY);
+    textCenterAt(T("펫", "PET"), 180, 100, C_GREY);
     if (gGame == G_THROW) {
       drawHand(HAND_NONE, 60, 160, C_WHITE);
       drawHand(HAND_NONE, 180, 160, C_WHITE);
-      textCenter("A SCISSORS  B PAPER", 220, C_WHITE, 16);
-      textCenter("SHAKE = ROCK", 242, C_WHITE, 16);
+      textCenter(T("A 가위   B 보", "A SCISSORS  B PAPER"), 220, C_WHITE, 16);
+      textCenter(T("흔들면 바위", "SHAKE = ROCK"), 242, C_WHITE, 16);
       unsigned long left = now - gGameAt < THROW_MS ? THROW_MS - (now - gGameAt) : 0;
       fillRect(20, 270, 200 * left / THROW_MS, 6, left < 1000 ? C_ORANGE : C_GREEN);
     } else {
       drawHand(gMyHand, 60, 160, C_WHITE);
       drawHand(gPetHand, 180, 160, C_PINK);
-      text(handName(gMyHand), 60 - strlen(handName(gMyHand)) * 4, 200, C_GREY, 16);
-      text(handName(gPetHand), 180 - strlen(handName(gPetHand)) * 4, 200, C_GREY, 16);
+      textCenterAt(handName(gMyHand), 60, 200, C_GREY);
+      textCenterAt(handName(gPetHand), 180, 200, C_GREY);
       if (gGame == G_REVEAL) {
-        const char *res = gRoundResult > 0 ? "YOU WIN!" : gRoundResult < 0 ? "PET WINS!" : "DRAW, AGAIN";
+        const char *res = gRoundResult > 0 ? T("네가 이겼어!", "YOU WIN!") : gRoundResult < 0 ? T("내가 이겼지!", "PET WINS!") : T("비겼다, 한 번 더", "DRAW, AGAIN");
         textCenter(res, 236, gRoundResult > 0 ? C_GREEN : gRoundResult < 0 ? C_PINK : C_AMBER, 24);
       } else {   // G_END
         bool iWon = gMeWins > gPetWins;
-        textCenter(iWon ? "ONE MORE!" : "HEHE, I WIN", 236, iWon ? C_AMBER : C_PINK, 24);
+        textCenter(iWon ? T("분해! 한 판 더!", "ONE MORE!") : T("헤헤, 내가 이겼다", "HEHE, I WIN"), 236, iWon ? C_AMBER : C_PINK, 24);
       }
     }
   }

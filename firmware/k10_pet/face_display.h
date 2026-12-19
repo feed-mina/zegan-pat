@@ -23,6 +23,7 @@ struct Look {
   int noteY = 78;            // 음표 높이 (콧노래)
   Room room = ROOM_UNKNOWN;
   bool dimmed = false;       // 눕혀서 자는 중 → 회색으로 어둡게
+  bool hearts = false;       // 하트 눈 (연속 쓰다듬기, 보고 싶었어)
   const char *caption = "";
 };
 
@@ -36,6 +37,12 @@ static const uint32_t C_PANEL = 0x2A2F38;
 // ---------------------------------------------------------------------
 // 눈 (눈 띠 안에서만 그린다)
 // ---------------------------------------------------------------------
+static void drawHeart(int cx, int cy, uint32_t c) {
+  fillCircle(cx - 8, cy - 6, 10, c);
+  fillCircle(cx + 8, cy - 6, 10, c);
+  for (int i = 0; i < 16; i++) fillRect(cx - 17 + i, cy - 2 + i, 34 - 2 * i, 1, c);   // 아래 뾰족한 부분
+}
+
 static void drawOneEye(const Look &L, int cx, int cy, bool right) {
   uint32_t W = L.dimmed ? C_GREY : C_WHITE;
   int pdx = L.dx / 2, pdy = L.dy / 2;   // 눈동자는 조금 더 따라간다
@@ -94,6 +101,9 @@ static void drawEyes(const Look &L) {
     line(lx - 16, y + 10, lx + 12, y, W, 5);
     line(rx + 16, y - 10, rx - 12, y, W, 5);
     line(rx + 16, y + 10, rx - 12, y, W, 5);
+  } else if (L.hearts && !L.closed) {   // 하트 눈
+    drawHeart(lx, y, C_PINK);
+    drawHeart(rx, y, C_PINK);
   } else if (shut) {                    // 감은 눈: 가로줄
     fillRect(lx - 23, y - 3, 46, 7, W);
     fillRect(rx - 23, y - 3, 46, 7, W);
@@ -209,11 +219,6 @@ static void drawDecor(const Look &L) {
     fillCircle(L.bugX - 5, L.bugY - 5, 3, C_WHITE);
     fillCircle(L.bugX + 5, L.bugY - 5, 3, C_WHITE);
   }
-  if (L.extra == EX_TALK) {                          // 혼잣말 말풍선 (영어만 보인다)
-    fillRect(16, 40, 208, 34, C_PANEL);
-    fillRect(40, 74, 12, 8, C_PANEL);
-    text(L.bubble, 26, 48, C_WHITE, 16);
-  }
   if (L.extra == EX_RUN) {                           // 뛰는 중: 뒤로 날리는 바람 줄
     int s = L.dy ? 8 : 0;
     line(8 + s, 200, 40 + s, 200, C_GREY, 3);
@@ -231,20 +236,40 @@ static void drawDecor(const Look &L) {
 // ---------------------------------------------------------------------
 static void drawBars() {
 #if SHOW_PET_BARS
-  text("MOOD", 6, 6, C_GREY, 16);
+  text(T("기분", "MOOD"), 6, 6, C_GREY, 16);
   fillRect(46, 11, 60, 8, C_PANEL);
   fillRect(46, 11, 60 * gMoodVal / 100, 8, gMoodVal >= 40 ? C_PINK : C_AMBER);
-  text("ENERGY", 118, 6, C_GREY, 16);
+  text(T("에너지", "ENERGY"), 118, 6, C_GREY, 16);
   fillRect(170, 11, 62, 8, C_PANEL);
   fillRect(170, 11, 62 * gEnergy / 100, 8, gEnergy >= 20 ? C_GREEN : C_AMBER);
 #endif
+}
+
+// 말풍선: 펫이 하는 말. 입 아래에 꼬리가 위로 향한 둥근 상자
+static const int BUBBLE_Y = 250, BUBBLE_H = 40;
+static void drawBubble(const char *msg, bool dimmed) {
+  if (!msg || !msg[0]) return;
+  String s = msg;
+  int w = textWidth(s, 16) + 24;
+  if (w > 224) w = 224;
+  if (w < 60) w = 60;
+  int x = (SCR_W - w) / 2;
+  uint32_t bg = dimmed ? 0x1E2128 : C_PANEL;
+  fillRect(x + 8, BUBBLE_Y, w - 16, BUBBLE_H, bg);          // 가운데
+  fillRect(x, BUBBLE_Y + 8, w, BUBBLE_H - 16, bg);
+  fillCircle(x + 8, BUBBLE_Y + 8, 8, bg);                  // 둥근 모서리 4개
+  fillCircle(x + w - 9, BUBBLE_Y + 8, 8, bg);
+  fillCircle(x + 8, BUBBLE_Y + BUBBLE_H - 9, 8, bg);
+  fillCircle(x + w - 9, BUBBLE_Y + BUBBLE_H - 9, 8, bg);
+  for (int i = 0; i < 6; i++) fillRect(120 - i, BUBBLE_Y - 6 + i, 2 * i + 1, 1, bg);   // 위로 향한 꼬리
+  textCenter(s, BUBBLE_Y + 12, dimmed ? C_GREY : C_WHITE, 16);
 }
 
 static void drawFaceAll(const Look &L) {
   drawDecor(L);
   drawEyes(L);
   drawMouth(L);
-  textCenter(L.caption, 268, C_GREY, 16);
+  drawBubble(L.extra == EX_TALK ? L.bubble : L.caption, L.dimmed);
 }
 
 // ---------------------------------------------------------------------

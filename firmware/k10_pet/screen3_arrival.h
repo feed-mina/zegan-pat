@@ -7,21 +7,22 @@
 static int gArrMinDrawn = -2;
 
 static void arrivalDraw() {
-  drawTag("ARRIVAL");
-  if (gTripMock) text("TEST DATA", 150, 6, C_AMBER, 16);
+  drawTag(T("도착", "ARRIVAL"));
+  if (gTripMock) text(T("시험용 정보", "TEST DATA"), 150, 6, C_AMBER, 16);
   const TripRoute &r = gRoutes[gRouteCur];
   text(r.label, 8, 30, C_WHITE, 16);
-  text("WALK " + String(r.walk) + "M", 160, 30, C_GREY, 16);
+  String walk = T("걸어서 " + String(r.walk) + "분", "WALK " + String(r.walk) + "M");
+  text(walk, SCR_W - 8 - textWidth(walk), 30, C_GREY, 16);
   if (gRouteN > 1) text(String(gRouteCur + 1) + "/" + String(gRouteN), 110, 6, C_GREY, 16);
 
   if (gTripLoading || (gTripAt == 0 && gTripError.length() == 0) || gTripRoute != gRouteCur) {
-    textCenter("LOADING...", 130, C_GREY, 24);
+    textCenter(T("불러오는 중...", "LOADING..."), 130, C_GREY, 24);
     gArrMinDrawn = -2;
     return;
   }
   if (gTripError.length()) {
     textCenter(gTripError, 120, C_AMBER, 24);
-    textCenter("A: TRY AGAIN", 268, C_GREY, 16);
+    textCenter(T("A: 다시 받기", "A: TRY AGAIN"), 268, C_GREY, 16);
     led(0x000000);
     gArrMinDrawn = -2;
     return;
@@ -33,7 +34,7 @@ static void arrivalDraw() {
   int left = carLeft(first);
   int min = (left + 59) / 60;
   textCenter(carLabel(first), 62, C_GREY, 16);
-  String big = left <= 30 ? String("NOW") : String(min) + " MIN";
+  String big = left <= 30 ? String(T("곧 도착", "NOW")) : String(min) + T("분", " MIN");
   bool soon = p.idx >= 0 && p.spare < ARRIVAL_SOON_MIN;
   textCenter(big, 92, soon ? C_ORANGE : C_WHITE, 24);
   textCenter(big, 93, soon ? C_ORANGE : C_WHITE, 24);
@@ -43,14 +44,14 @@ static void arrivalDraw() {
   for (int i = 0; i < gCarN && y <= 152; i++) {
     if (i == firstIdx) continue;
     int l = carLeft(gCars[i]);
-    textCenter(carLabel(gCars[i]) + "  " + String((l + 59) / 60) + " MIN", y, C_GREY, 16);
+    textCenter(carLabel(gCars[i]) + "  " + String((l + 59) / 60) + T("분", " MIN"), y, C_GREY, 16);
     y += 20;
   }
 
   fillRect(20, 180, 200, 1, 0x3A3F48);
   textCenter(leaveText(p), 194, soon ? C_ORANGE : C_GREEN, 24);
   textCenter(leaveMood(p), 228, C_GREY, 16);
-  textCenter(gRouteN > 1 ? "A: NEXT ROUTE" : "A: REFRESH", 268, C_GREY, 16);
+  textCenter(gRouteN > 1 ? T("A: 다음 구간", "A: NEXT ROUTE") : T("A: 새로 받기", "A: REFRESH"), 268, C_GREY, 16);
   led(soon ? C_ORANGE : 0x000000);
   gArrMinDrawn = min;
 }

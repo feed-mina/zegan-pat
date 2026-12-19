@@ -135,7 +135,7 @@ void setup() {
 
   if (BUILD_STEP >= 2) {
     clearScreen();
-    textCenter("CONNECTING WIFI...", 150, C_GREY, 16);
+    textCenter(T("와이파이 연결 중...", "CONNECTING WIFI..."), 150, C_GREY, 16);
     k10.canvas->updateCanvas();
     if (wifiConnect()) timeSync();
   }
