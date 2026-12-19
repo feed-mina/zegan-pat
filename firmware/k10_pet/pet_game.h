@@ -51,8 +51,8 @@ static void drawHand(Hand h, int x, int y, uint32_t c) {
   switch (h) {
     case HAND_ROCK:
       fillCircle(x, y, 24, c);
-      line(x - 12, y - 6, x + 12, y - 6, C_BG, 2);
-      line(x - 12, y + 4, x + 12, y + 4, C_BG, 2);
+      line(x - 12, y - 6, x + 12, y - 6, faceBg(), 2);
+      line(x - 12, y + 4, x + 12, y + 4, faceBg(), 2);
       break;
     case HAND_PAPER:
       fillRect(x - 20, y - 10, 40, 34, c);
@@ -71,7 +71,7 @@ static void drawHand(Hand h, int x, int y, uint32_t c) {
 }
 
 static void gameDraw() {
-  fillRect(0, FACE_AREA_Y, SCR_W, FACE_AREA_H, C_BG);
+  fillRect(0, FACE_AREA_Y, SCR_W, FACE_AREA_H, faceBg());
   unsigned long now = millis();
   if (gGame == G_ASK) {
     // 웃는 얼굴 + 말풍선
@@ -81,18 +81,18 @@ static void gameDraw() {
     fillRect(20, 293, 200 * left / ASK_MS, 3, C_PINK);
   } else {
     textCenter(T(String(gRound) + "번째 판", "ROUND " + String(gRound)), 40, C_GREY, 16);
-    textCenter(T("나 ", "YOU ") + String(gMeWins) + " : " + String(gPetWins) + T(" 펫", " PET"), 62, C_WHITE, 24);
+    textCenter(T("나 ", "YOU ") + String(gMeWins) + " : " + String(gPetWins) + T(" 펫", " PET"), 62, faceInk(), 24);
     textCenterAt(T("나", "YOU"), 60, 100, C_GREY);
     textCenterAt(T("펫", "PET"), 180, 100, C_GREY);
     if (gGame == G_THROW) {
-      drawHand(HAND_NONE, 60, 160, C_WHITE);
-      drawHand(HAND_NONE, 180, 160, C_WHITE);
-      textCenter(T("A 가위   B 보", "A SCISSORS  B PAPER"), 220, C_WHITE, 16);
-      textCenter(T("흔들면 바위", "SHAKE = ROCK"), 242, C_WHITE, 16);
+      drawHand(HAND_NONE, 60, 160, faceInk());
+      drawHand(HAND_NONE, 180, 160, faceInk());
+      textCenter(T("A 가위   B 보", "A SCISSORS  B PAPER"), 220, faceInk(), 16);
+      textCenter(T("흔들면 바위", "SHAKE = ROCK"), 242, faceInk(), 16);
       unsigned long left = now - gGameAt < THROW_MS ? THROW_MS - (now - gGameAt) : 0;
       fillRect(20, 270, 200 * left / THROW_MS, 6, left < 1000 ? C_ORANGE : C_GREEN);
     } else {
-      drawHand(gMyHand, 60, 160, C_WHITE);
+      drawHand(gMyHand, 60, 160, faceInk());
       drawHand(gPetHand, 180, 160, C_PINK);
       textCenterAt(handName(gMyHand), 60, 200, C_GREY);
       textCenterAt(handName(gPetHand), 180, 200, C_GREY);
