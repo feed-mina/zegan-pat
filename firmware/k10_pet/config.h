@@ -100,7 +100,11 @@
 // 시간 (분). FAST_TEST 를 1로 하면 아래 시간이 모두 1~2분으로 줄어 바로 시험해 볼 수 있다.
 #define FAST_TEST         0
 #define PET_TICK_MIN      10     // 기분·에너지가 저절로 바뀌는 간격
-#define QUIET_MIN         5      // 이만큼 아무것도 안 하면 기지개·꾸벅꾸벅
+#define QUIET_MIN         5      // 이만큼 아무것도 안 하면 기지개·꾸벅꾸벅 (SLEEP_AFTER_SEC 가 이보다 짧으면 그 전에 잠들어서 안 나온다)
+#define SLEEP_AFTER_SEC   30     // 표정 화면에서 이만큼(초) 버튼·움직임·큰 소리가 없으면 잠든다. 만지거나 움직이면 깬다. 0 = 저절로 잠들지 않음
+#define WAKE_MOVE_G       0.25   // 흔들림이 이보다 크면 "움직였다"로 본다 (잠 깨우기·잠 미루기). 가만히 둬도 자꾸 깨면 올린다
+#define LYING_SLEEPS      0      // 0 = 눕혀 놓아도 눈을 뜨고 평소처럼 논다 · 1 = 눕히면 바로 잠 (예전 방식)
+#define HOME_AFTER_SEC    30     // 표정 말고 다른 화면에서 이만큼(초) 버튼을 안 누르면 표정 화면으로 돌아간다. 0 = 안 돌아감
 #define BIG_EVENT_MIN_MIN 15     // 벌레 쫓기·혼잣말·콧노래 사이 간격 (최소~최대)
 #define BIG_EVENT_MAX_MIN 40
 #define NIGHT_START_HOUR  23     // 이 시각부터 (시간을 알 때만) 소리·혼잣말 끔, 자는 얼굴

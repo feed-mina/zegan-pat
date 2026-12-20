@@ -1,7 +1,9 @@
 // 화면 1 · 표정 · 재간이 (가이드 2판 1~4단계, 얼굴 그림은 재간이 가이드 1단계)
 //   1단계 얼굴 9개 + 눈 깜빡임 + 작은 딴짓(옆 보기·하품) + 기분·에너지
 //   2단계 방 날씨 → 컨디션 (더움 땀방울, 습함 축 처진 눈, 추움 덜덜, 쾌적 콧노래)
-//   3단계 자세·흔들기 놀이 (뒤집으면 어지럼, 눕히면 잠, 살살 5번 스르르, 세게 깜짝)
+//   3단계 자세·흔들기 놀이 (뒤집으면 어지럼, 살살 5번 스르르, 세게 깜짝)
+//   잠: SLEEP_AFTER_SEC 초 동안 버튼·움직임·큰 소리가 없으면 잠들고, 만지거나 움직이면 깬다.
+//       눕혀 놓아도 눈을 뜬다 (LYING_SLEEPS 1 이면 예전처럼 눕히면 바로 잠)
 //   4단계 큰 이벤트 (5분 가만히 → 기지개·꾸벅꾸벅, 15~40분마다 벌레 쫓기·혼잣말·콧노래)
 // A = 쓰다듬기. 모든 움직임은 시계만 보고, 멈추고 기다리지 않는다.
 #pragma once
@@ -43,6 +45,8 @@ static bool gDimShown = false;
 static uint16_t gBarsShown = 0;
 static unsigned long gBaseAt = 0;
 static unsigned long gLastInputAt = 0;
+static bool gNap = false;                // 가만히 둬서 잠든 중
+static const unsigned long SLEEP_AFTER_MS = (unsigned long)SLEEP_AFTER_SEC * 1000UL;
 
 // 깜빡임
 static bool gBlinking = false;
@@ -74,7 +78,9 @@ static const int TALK_N = sizeof(TALK_LINES) / sizeof(TALK_LINES[0]);
 // ---------------------------------------------------------------------
 // 작은 도구
 // ---------------------------------------------------------------------
-static bool quietNow() { return (NIGHT_MUTE && isNight()) || gPosture == POSTURE_LYING_FLAT; }   // 밤·눕힘 = 소리 끔 (소리 단계는 beep 이 따른다)
+// 눕혀서 재우는 중인가 (LYING_SLEEPS 1 일 때만. 0 이면 눕혀도 평소와 같다)
+static bool lyingSleeps() { return LYING_SLEEPS && gPosture == POSTURE_LYING_FLAT; }
+static bool quietNow() { return (NIGHT_MUTE && isNight()) || lyingSleeps(); }   // 밤·눕혀 재움 = 소리 끔 (소리 단계는 beep 이 따른다)
 static void petBeep(int f) { if (!quietNow()) beep(f); }
 
 static Face currentFace() { return gReactUntil ? gReact : gBase; }
@@ -103,6 +109,7 @@ static void scheduleBig(unsigned long now) {
 
 static void noteInput(unsigned long now) {
   gLastInputAt = now;
+  gNap = false;                          // 무슨 일이 있으면 잠에서 깬다
   scheduleQuiet(now);
 }
 
@@ -154,7 +161,7 @@ static const char *captionFor(const Look &L) {
     case F_HAPPY:     return gSawFace ? T("앗, 너다! 반가워", "HAPPY TO SEE YOU") : T("기분 최고야!", "HAPPY");
     case F_SURPRISED: return T("깜짝이야!", "WHOA!");
     case F_SLEEPY:
-      if (gPosture == POSTURE_LYING_FLAT || isNight()) return T("잘 자~ 쿨쿨", "GOOD NIGHT");
+      if (lyingSleeps() || gNap || isNight()) return T("잘 자~ 쿨쿨", "GOOD NIGHT");
       return gBaseFromEnergy ? T("힘이 없어...", "SO TIRED...") : T("졸려...", "SLEEPY");
     case F_GRUMPY:    return T("흥, 기분 별로야", "HMPH");
     case F_SHY:       return "...";
@@ -170,7 +177,7 @@ static Look buildLook() {
   Look L;
   L.face = currentFace();
   L.room = gRoom;
-  L.dimmed = gPosture == POSTURE_LYING_FLAT;
+  L.dimmed = lyingSleeps();
   L.closed = gBlinking;
   L.hearts = gReactUntil && gReactHearts;
   if (gReactUntil) L.dx = gReactDx;
@@ -237,7 +244,7 @@ static void showFace(bool full) {
 static Face decideBase() {
   gBaseFromEnergy = false;
   if (gPosture == POSTURE_UPSIDE_DOWN) return F_DIZZY;
-  if (gPosture == POSTURE_LYING_FLAT) return F_SLEEPY;
+  if (lyingSleeps() || gNap) return F_SLEEPY;
   if (isNight() || isDark()) return F_SLEEPY;
   if (gSawFace) return F_HAPPY;
   if (gEnergy < 15) { gBaseFromEnergy = true; return F_SLEEPY; }
@@ -259,11 +266,20 @@ static void startReaction(Face f, unsigned long ms, const char *caption, uint32_
   noteInput(now);
 }
 
+// 자던 펫이 깼다: 오래 안 만졌으면 "보고 싶었어", 아침·저녁 첫 만남이면 인사, 아니면 "안녕! 깼어"
+static void wakeUp(unsigned long now) {
+  bool missed = touchMissed(now);
+  const char *greet = greetingNow();
+  if (missed) { changeMood(+5); startReaction(F_HAPPY, 2500, T("보고 싶었어!", "I MISSED YOU!"), C_PINK, true); }
+  else if (greet) startReaction(F_HAPPY, 2500, greet, C_PINK);
+  else startReaction(F_HAPPY, 1500, T("안녕! 깼어", "HI! I'M UP"), 0x000000);
+}
+
 // ---------------------------------------------------------------------
 // 큰 이벤트 (4단계)
 // ---------------------------------------------------------------------
 static bool eventAllowed(bool napping) {
-  if (gReactUntil || gPosture != POSTURE_NORMAL) return false;
+  if (gReactUntil || gPosture == POSTURE_UPSIDE_DOWN || lyingSleeps()) return false;
   if (gBase == F_CURIOUS || gBase == F_HAPPY) return true;
   return napping && gBaseFromEnergy;     // 꾸벅꾸벅은 에너지가 낮아 졸릴 때도
 }
@@ -436,24 +452,22 @@ static bool faceTick() {
       needFace = true;
     }
     if (postureChanged) {
-      bool wasLying = gLyingFlat;
+      bool wasAsleep = gPetAsleep;
       noteInput(now);
       cancelEvent();
-      gLyingFlat = gPosture == POSTURE_LYING_FLAT;
+      gPetAsleep = lyingSleeps();
       if (gPosture == POSTURE_UPSIDE_DOWN) changeMood(-5);
-      if (gPosture == POSTURE_NORMAL && wasLying) {   // 눕혀 둔 펫을 들어 올림
-        bool missed = touchMissed(now);
-        const char *greet = greetingNow();
-        if (missed) { changeMood(+5); startReaction(F_HAPPY, 2500, T("보고 싶었어!", "I MISSED YOU!"), C_PINK, true); }
-        else if (greet) startReaction(F_HAPPY, 2500, greet, C_PINK);
-        else startReaction(F_HAPPY, 1500, T("안녕! 깼어", "HI! I'M UP"), 0x000000);
-      }
+      if (wasAsleep && gPosture != POSTURE_UPSIDE_DOWN && !lyingSleeps()) wakeUp(now);   // 자던 펫을 들거나 눕힘
       needFace = true;
+    } else if (shake == SHAKE_NONE && gShakePower >= WAKE_MOVE_G) {
+      // 살짝 들거나 건드림: 자고 있으면 깨고, 깨어 있으면 잠드는 시간을 미룬다
+      if (gNap) { wakeUp(now); needFace = true; }
+      else noteInput(now);
     }
   }
 
   // 1-1) 박수·큰 소리 → 소리 난 쪽을 봄
-  if (soundTick(now) && !gReactUntil && gEvent == EX_NONE && !quietNow() && gPosture == POSTURE_NORMAL) {
+  if (soundTick(now) && !gReactUntil && gEvent == EX_NONE && !quietNow() && gPosture != POSTURE_UPSIDE_DOWN) {
     startReaction(F_SURPRISED, 1500, T("응? 무슨 소리야?", "WHAT WAS THAT?"), 0x000000, false, random(0, 2) ? 12 : -12);
     needFace = true;
   }
@@ -473,6 +487,9 @@ static bool faceTick() {
   // 3) 바탕 표정 (0.25초마다)
   if (now - gBaseAt >= 250) {
     gBaseAt = now;
+    // 가만히 둔 지 SLEEP_AFTER_SEC 초가 넘으면 잠든다 (반응·이벤트 중, 뒤집힌 중에는 아님)
+    gNap = SLEEP_AFTER_SEC > 0 && !gReactUntil && gEvent == EX_NONE && gPosture != POSTURE_UPSIDE_DOWN && now - gLastInputAt >= SLEEP_AFTER_MS;
+    gPetAsleep = gNap || lyingSleeps();
     Face b = decideBase();
     if (b != gBase) {
       gBase = b;
@@ -480,7 +497,7 @@ static bool faceTick() {
       resetBlinkIdle(now);
     }
   }
-  if (currentFace() != gShown || gRoom != gRoomShown || (gPosture == POSTURE_LYING_FLAT) != gDimShown) needFace = true;
+  if (currentFace() != gShown || gRoom != gRoomShown || lyingSleeps() != gDimShown) needFace = true;
 
   // 4) 큰 이벤트
   if (!needFace && updateEvents(now)) needFace = true;
@@ -493,7 +510,7 @@ static bool faceTick() {
   }
 
   // 6) 추운 방이면 덜덜 (눈 띠만)
-  if (!needFace && gRoom == ROOM_COLD && gEvent == EX_NONE && !gLyingFlat && now - gShiverAt >= 150) {
+  if (!needFace && gRoom == ROOM_COLD && gEvent == EX_NONE && !gPetAsleep && now - gShiverAt >= 150) {
     gShiverAt = now;
     gShiverLeft = !gShiverLeft;
     needEyes = true;

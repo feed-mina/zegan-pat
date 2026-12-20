@@ -89,8 +89,8 @@ static bool isNight() {
 
 static bool isDark() { return k10.readALS() < DARK_LUX; }
 
-// 펫이 자는 중인가 (눕혀 둠은 표정 화면이 알려 준다)
-static bool gLyingFlat = false;
+// 펫이 자는 중인가 (30초 가만히 둬서 잠듦 · LYING_SLEEPS 1 일 때 눕혀 둠. 표정 화면이 알려 준다)
+static bool gPetAsleep = false;
 
 // ---------------------------------------------------------------------
 // 10분마다 저절로 바뀌는 값 (가이드 03 구역)
@@ -106,7 +106,7 @@ static void petBackgroundTick() {
   if (now - gPetTickAt < PET_TICK_MS) return;
   gPetTickAt = now;
 
-  bool asleep = gLyingFlat || isDark() || isNight();
+  bool asleep = gPetAsleep || isDark() || isNight();
   if (asleep) changeEnergy(+5);
   else changeEnergy(gRoom == ROOM_COLD ? -4 : -2);
 
