@@ -1,6 +1,7 @@
 // =====================================================================
 // K10 AI 펫 · 본 프로그램 · 재간이
-// 화면 8개 (표정 · 시계와 방 날씨 · 도착 · 녹음기 · 클로드 대화 · 가사 큐브 · 소리 · 카메라) + 알람 화면
+// 화면 7개 (표정 · 시계와 방 날씨 · 도착 · 녹음기 · 클로드 대화 · 가사 큐브 · 카메라) + 알람 화면
+// 「소리」 설정 화면은 기본으로 뺐다 (소리는 알람만. config.h USE_SOUND_SCREEN 1 로 다시 넣는다)
 // 버튼 2개: B = 다음 화면 (1초 길게 = 표정 화면으로), A = 지금 화면의 일
 // 표정 화면은 가이드 2판 1~4단계 (얼굴 9개·깜빡임·딴짓, 기분·에너지, 방 날씨, 자세·흔들기, 큰 이벤트)
 // 재간이 가이드 1~4단계: 1 재간이 얼굴 · 2 소리 3단계와 밤 끄기 · 3 나갈 준비·버스 도착 새 디자인 · 4 알람
@@ -18,6 +19,9 @@
 #include "unihiker_k10.h"
 
 #include "config.h"
+#ifndef USE_SOUND_SCREEN
+#define USE_SOUND_SCREEN 0   // 예전 config.h 를 그대로 쓸 때: 소리 화면 없음
+#endif
 #if __has_include("secrets.h")
 #include "secrets.h"
 #else
@@ -72,7 +76,7 @@ static void decideScreens() {
   gCanSwitch = true;
   gEnabled[SCR_FACE] = true;
   gEnabled[SCR_CLOCK] = true;
-  gEnabled[SCR_SOUND] = true;   // 소리 화면은 B 넘기기 맨 끝
+  gEnabled[SCR_SOUND] = USE_SOUND_SCREEN ? true : false;   // 소리 설정 화면은 기본으로 뺀다 (소리는 알람만, 2026-12-20)
   if (BUILD_STEP >= 4) gEnabled[SCR_ARRIVAL] = true;
   if (BUILD_STEP >= 5 && HAS_SD_CARD) gEnabled[SCR_RECORDER] = true;   // 카드가 없으면 건너뜀
   if (BUILD_STEP >= 6) gEnabled[SCR_TALK] = true;
