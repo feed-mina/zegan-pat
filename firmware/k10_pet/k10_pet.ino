@@ -31,6 +31,12 @@ UNIHIKER_K10 k10;
 Music music;
 static bool gSdOk = false;   // 메모리 카드를 읽을 수 있나
 
+// 버튼 신호 (아래 "버튼" 설명 참고). 녹음기가 "A를 눌렀나"를 물어볼 수 있게 화면 파일들보다 먼저 둔다.
+static volatile bool gPressA = false, gHoldA = false, gLongA = false;
+static volatile bool gShortB = false, gLongB = false;
+static volatile unsigned long gADownAt = 0, gBDownAt = 0;
+static volatile bool gSwallowA = false, gSwallowB = false;   // 함께 누르기로 이미 쓴 누름은 버린다
+
 #include "pet_common.h"
 #include "pet_net.h"
 #include "pet_mood.h"        // 기분·에너지·방 날씨 (모든 화면이 같이 씀)
@@ -103,14 +109,17 @@ static void nextScreen() {
 // ---------------------------------------------------------------------
 // 버튼: 눌림 신호는 짧게 기록만 하고, 실제 일은 loop 에서 한다
 // ---------------------------------------------------------------------
-// A: 짧게 = 지금 화면의 일 · 1.2초 넘게 = 길게 (표정 화면: QR 보기) · 3초 넘게 = 아주 길게 (가사 화면: 주변 노래 듣기)
+// A: 짧게 = 지금 화면의 일 (녹음기 화면: 녹음 시작 ↔ 멈춤) · 1.2초 넘게 = 길게 (표정 화면: QR 보기) · 3초 넘게 = 아주 길게 (가사 화면: 주변 노래 듣기)
 // B: 짧게 = 다음 화면 · 1초 넘게 = 표정 화면으로
 // A와 B를 함께 3초 = 얼굴 등록 (표정 화면). 버튼을 뗄 때 무엇인지 정해진다.
-static volatile bool gPressA = false, gHoldA = false, gLongA = false;
-static volatile bool gShortB = false, gLongB = false;
-static volatile unsigned long gADownAt = 0, gBDownAt = 0;
-static volatile bool gSwallowA = false, gSwallowB = false;   // 함께 누르기로 이미 쓴 누름은 버린다
 static bool gBothFired = false;
+
+// REC_BACKGROUND 0 일 때 녹음기가 조각 사이에 묻는다: 그사이 A를 눌렀나 (눌렀으면 그 누름은 여기서 쓴 것으로 친다)
+static bool recStopWanted() {
+  bool hit = gPressA || gHoldA || gLongA;
+  gPressA = gHoldA = gLongA = false;
+  return hit;
+}
 
 void onADown() { gADownAt = millis(); }
 void onAUp() {
@@ -141,6 +150,7 @@ static void drawCurrent() {
     case SCR_SOUND:    soundDraw(); break;
     case SCR_ALARM:    alarmDraw(); break;
   }
+  if (recBusy() && gCur != SCR_RECORDER && gCur != SCR_ALARM) fillCircle(SCR_W - 10, 30, 4, C_RED);   // 다른 화면에서도 "녹음 중" 빨간 점
   bool light = (gCur == SCR_FACE && !gFaceNight) || gCur == SCR_ARRIVAL || gCur == SCR_SOUND;   // 밝은 바탕
   if (gCur != SCR_ALARM) drawDots(gEnabled, gCur, light);
   k10.canvas->updateCanvas();
@@ -151,6 +161,9 @@ void setup() {
   Serial.begin(115200);
   k10.begin();
   k10.initScreen(2);           // 세로 방향 (가로 240 × 세로 320)
+#if !TEST_MODE
+  camSetupBeforeCanvas();      // 공식 예제 순서: 카메라 준비는 그림판을 만들기 전에
+#endif
   k10.creatCanvas();
   k10.setScreenBackground(C_BG);
   k10.rgb->brightness(5);
@@ -262,7 +275,7 @@ void loop() {
   // 켜 두고 보는 화면(시계·도착·가사)은 그대로 머문다. 알람 화면은 따로 5분 규칙이 있다.
   // 대화 화면이 듣고·생각하고·말하는 중이면 끝날 때까지 기다린다.
   if (HOME_AFTER_SEC > 0 && gCanSwitch && gEnabled[SCR_FACE] && (gCur == SCR_RECORDER || gCur == SCR_TALK || gCur == SCR_SOUND)) {
-    bool busy = gCur == SCR_TALK && gTalk != TALK_IDLE && gTalk != TALK_ERROR;
+    bool busy = (gCur == SCR_TALK && gTalk != TALK_IDLE && gTalk != TALK_ERROR) || (gCur == SCR_RECORDER && recBusy());
     if (busy) gLastButtonAt = millis();
     else if (millis() - gLastButtonAt >= (unsigned long)HOME_AFTER_SEC * 1000UL) enterScreen(SCR_FACE);
   }
@@ -271,6 +284,7 @@ void loop() {
 
   // 2) 펫의 기분·에너지·방 날씨, 도착 알림 시간대는 어느 화면에 있든 계속 돈다
   petBackgroundTick();
+  if (recorderBackgroundTick() && gCur != SCR_FACE) gDirty = true;   // 녹음 불빛 · 끝난 녹음 정리
   alarmBackgroundTick();
   if (alarmTakePending()) { enterScreen(SCR_ALARM); drawCurrent(); }
   tripBackgroundTick(gCur == SCR_ARRIVAL);
