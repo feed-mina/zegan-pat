@@ -192,7 +192,7 @@ static void drawCurrent() {
   bool light = (gCur == SCR_FACE && !gFaceNight) || gCur == SCR_ARRIVAL || gCur == SCR_SOUND;   // 밝은 바탕
   if (gCur != SCR_ALARM) drawDots(gEnabled, gCur, light);
   k10.canvas->updateCanvas();
-  if (gCur == SCR_FACE) camBg(true);   // 표정 화면은 다 그린 뒤에 카메라 영상을 다시 켠다 (얼굴 찾기에 필요)
+  if (gCur == SCR_FACE && camWanted(millis())) camBg(true);   // 표정 화면은 다 그린 뒤에 카메라 영상을 다시 켠다 (카메라를 켜 둘 때만)
   gDirty = false;
   unsigned long took = millis() - t0;
   if (took > gPerfDraw) { gPerfDraw = took; gPerfDrawScr = gCur; }

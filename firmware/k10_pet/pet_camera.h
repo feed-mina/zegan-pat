@@ -26,7 +26,17 @@ struct CamSeen {
   String qr = "";          // 읽은 QR 글자
 };
 
+// 카메라를 켜 두는 시간(초). 표정 화면에 들어올 때와 잠에서 깰 때 이만큼만 켠다 (2026-12-20 민아님 결정).
+//   켜진 동안: 얼굴 따라보기 · 등록한 얼굴 반기기 · 마지막 CAT_CHECK_FOR_S 초는 고양이·강아지 찾기
+//   QR 보기(A 길게)와 얼굴 등록(A+B 3초)은 누르면 그때 켜진다.
+//   0 = 예전처럼 표정 화면에 있는 동안 계속 켠다 (자는 동안 "지나가면 깨기"도 이때만 된다).
+//   바꾸려면 config.h 에 #define CAM_WINDOW_SEC 30 처럼 한 줄 넣는다.
+#ifndef CAM_WINDOW_SEC
+#define CAM_WINDOW_SEC 20
+#endif
+
 static CamMode gCam = CAM_OFF;
+static unsigned long gCamUntil = 0;   // 이때까지 카메라를 켜 둔다 (CAM_WINDOW_SEC 가 0 이 아닐 때)
 static bool gCamReady = false;
 static bool gCamBg = false;   // 카메라 영상이 지금 화면 뒤에 켜져 있나
 static unsigned long gCamPollAt = 0, gCamModeAt = 0;
@@ -97,7 +107,21 @@ static void camBg(bool on) {
 }
 
 // 다른 화면으로 갈 때: 카메라를 쉬게 하고 영상도 끈다
-static void camPause() { camSet(CAM_OFF); camBg(false); gQrUntil = 0; }
+static void camPause() { camSet(CAM_OFF); camBg(false); gQrUntil = 0; gCamUntil = 0; }
+
+// 표정 화면에 들어올 때·잠에서 깰 때: CAM_WINDOW_SEC 초 동안 카메라를 켠다
+static void camWake(unsigned long now) {
+  if (CAM_WINDOW_SEC > 0) gCamUntil = now + (unsigned long)CAM_WINDOW_SEC * 1000UL;
+}
+
+// 지금 카메라가 켜져 있어야 하나
+static bool camWanted(unsigned long now) {
+  if (!gCamReady) return false;
+  if (CAM_WINDOW_SEC == 0) return true;
+  if (gQrUntil && now < gQrUntil) return true;
+  if (gEnrollUntil && now < gEnrollUntil) return true;
+  return gCamUntil && now < gCamUntil;
+}
 
 // A 길게: QR 카드를 QR_WINDOW_S 초 동안 본다
 static bool camStartQr(unsigned long now) {
@@ -138,13 +162,24 @@ static bool camPoll(bool asleep, bool wantGreet, unsigned long now, CamSeen &see
 #if USE_CAMERA_FACE
   if (!gCamReady || now - gCamPollAt < CAM_POLL_MS) return false;
   gCamPollAt = now;
+  if (gQrUntil && now >= gQrUntil) gQrUntil = 0;
+
+  // 켜 둘 때가 아니면 찾기와 영상을 모두 끈다
+  if (!camWanted(now)) {
+    if (gCam != CAM_OFF) { camSet(CAM_OFF); camBg(false); }
+    gCamUntil = 0;
+    return false;
+  }
+  camBg(true);   // 영상을 먼저 켜고 찾기를 고른다 (공식 예제 순서)
 
   // 순번 정하기
-  if (gQrUntil && now >= gQrUntil) gQrUntil = 0;
+  bool catSlot = CAM_WINDOW_SEC > 0
+                   ? (CAT_CHECK_EVERY_S > 0 && gCamUntil && now + (unsigned long)CAT_CHECK_FOR_S * 1000UL >= gCamUntil)   // 켜 둔 시간의 끝 몇 초
+                   : (CAT_CHECK_EVERY_S > 0 && (now / 1000) % CAT_CHECK_EVERY_S < CAT_CHECK_FOR_S);
   if (gQrUntil) camSet(CAM_QR);
   else if (gEnrollUntil && now < gEnrollUntil) camSet(CAM_FACE);
   else if (asleep) camSet(CAM_MOVE);
-  else if (CAT_CHECK_EVERY_S > 0 && (now / 1000) % CAT_CHECK_EVERY_S < CAT_CHECK_FOR_S) camSet(CAM_CAT);
+  else if (catSlot) camSet(CAM_CAT);
   else camSet(CAM_FACE);
   if (gEnrollUntil && now >= gEnrollUntil) gEnrollUntil = 0;
   if (now - gCamModeAt < CAM_SETTLE_MS) return true;

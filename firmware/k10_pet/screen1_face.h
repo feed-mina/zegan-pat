@@ -278,6 +278,7 @@ static void startReaction(Face f, unsigned long ms, const char *caption, uint32_
 
 // 자던 펫이 깼다: 오래 안 만졌으면 "보고 싶었어", 아침·저녁 첫 만남이면 인사, 아니면 "안녕! 깼어"
 static void wakeUp(unsigned long now) {
+  camWake(now);   // 깨면 잠깐 카메라로 누가 있나 본다
   bool missed = touchMissed(now);
   const char *greet = greetingNow();
   if (missed) { changeMood(+5); startReaction(F_HAPPY, 2500, T("보고 싶었어!", "I MISSED YOU!"), C_PINK, true); }
@@ -442,6 +443,7 @@ static void faceSetup() {
 // 표정 화면에 들어올 때
 static void faceEnter() {
   unsigned long now = millis();
+  camWake(now);   // 들어올 때 잠깐 카메라를 켠다 (CAM_WINDOW_SEC 초)
   gameCancel();
   noteInput(now);
   resetBlinkIdle(now);
@@ -552,9 +554,10 @@ static bool faceTick() {
       // QR 카드 명령
       if (seen.qr.length()) { faceOnQr(seen.qr, now); needFace = true; }
     }
+    if (gCam == CAM_OFF && gCamLook) { gCamLook = false; needEyes = true; }   // 카메라가 꺼지면 눈을 가운데로
     gSawFace = gOwnerUntil != 0 && now < gOwnerUntil;
     // 카메라 점: 얼굴이 보이는지 눈으로 확인할 수 있게 맨 위 가운데에 색 점을 찍는다
-    uint8_t mark = !gCamReady ? 0 : gSawFace ? 3 : gCamLook ? 2 : 1;
+    uint8_t mark = (!gCamReady || gCam == CAM_OFF) ? 0 : gSawFace ? 3 : gCamLook ? 2 : 1;
     if (mark != gCamMark) { gCamMark = mark; redrawBars(); }
   }
 
