@@ -245,6 +245,7 @@ static void lyricsLoadJson(JsonDocument &doc, bool heard) {
 static bool lyricsPoll(unsigned long now) {
 #if MUSIC_SYNC
   if (gLyrPollAt != 0 && now - gLyrPollAt < gLyrPollGap) return false;
+  if (netPaused()) return false;   // 녹음 중에는 묻지 않는다. 끝나면 바로 다시 묻는다
   gLyrPollAt = now ? now : 1;
   gLyrPollGap = (unsigned long)MUSIC_POLL_SEC * 1000UL;
   if (!gWifiOk) { gLyrPollGap = 30000; return false; }
@@ -295,6 +296,7 @@ static void lyricsActionHoldA() {
   if (!in) { lyricsSay(T("녹음이 안 됐어요", "NO RECORDING")); return; }
   WiFiClientSecure client;
   client.setInsecure();
+  client.setHandshakeTimeout(15);   // 보안 연결은 15초까지만 기다린다 (기본 2분)
   HTTPClient http;
   http.begin(client, String(ZEGAN_URL) + "/api/pet/recognize");
   http.setTimeout(30000);

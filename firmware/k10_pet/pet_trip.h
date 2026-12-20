@@ -80,8 +80,15 @@ static bool routeActive(const TripRoute &r) {
 // ---------------------------------------------------------------------
 // 서버 요청
 // ---------------------------------------------------------------------
+// 녹음하는 동안에는 서버에 묻지 않는다.
+// 녹음(마이크 → 메모리 카드)과 보안 연결은 둘 다 메모리를 많이 써서, 겹치면 화면이 오래 멈추거나 저장이 실패할 수 있다.
+// 쉬는 동안 도착 화면은 받아 둔 정보를 보여 주고, 나갈 시각 알림과 가사 묻기도 녹음이 끝난 뒤에 다시 한다.
+static bool recBusy();   // screen4_recorder.h 에 있다
+static bool netPaused() { return recBusy(); }
+
 static int httpGetJson(const String &url, JsonDocument &doc, int timeoutMs) {
   if (!gWifiOk && WiFi.status() != WL_CONNECTED) return -1;
+  if (netPaused()) { Serial.println("[net] skip: recording"); return -3; }
   unsigned long t0 = millis();
   WiFiClientSecure client;
   client.setInsecure();   // 인증서 확인을 건너뛴다. 내 서버 주소만 쓰므로 단순하게 했다.
@@ -302,7 +309,8 @@ static void tripBackgroundTick(bool onArrivalScreen) {
   if (BUILD_STEP < 4) return;
   if (gRouteN == 0) tripSetup();
   unsigned long now = millis();
-  if (gWifiOk && (gPlansAt == 0 || now - gPlansAt >= 30UL * 60000UL)) loadServerPlans();
+  bool paused = netPaused();   // 녹음 중: 새로 받기만 쉬고, 받아 둔 정보로 나갈 시각 알림은 그대로 한다
+  if (!paused && gWifiOk && (gPlansAt == 0 || now - gPlansAt >= 30UL * 60000UL)) loadServerPlans();
 
   int act = activeRoute();
   if (act >= 0 && act != gAutoRoute) { gRouteCur = act; gTripAt = 0; }   // 시간대가 시작되면 그 구간을 보여 준다
@@ -310,7 +318,7 @@ static void tripBackgroundTick(bool onArrivalScreen) {
   if (act < 0) return;
 
   // 도착 화면에 있으면 화면이 직접 받는다
-  if (!onArrivalScreen && (gTripAt == 0 || gTripRoute != gRouteCur || now - gTripAt >= (unsigned long)ARRIVAL_REFRESH_MIN * 60000UL)) {
+  if (!paused && !onArrivalScreen && (gTripAt == 0 || gTripRoute != gRouteCur || now - gTripAt >= (unsigned long)ARRIVAL_REFRESH_MIN * 60000UL)) {
     tripFetch(5000);
   }
   if (gTripRoute != act) return;
