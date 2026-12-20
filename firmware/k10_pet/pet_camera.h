@@ -1,0 +1,166 @@
+// 카메라 놀이 (재간이 가이드: 카메라 아이디어 5가지)
+//   1 얼굴 따라보기 · 2 등록한 얼굴 반기기 · 3 지나가면 깨기 · 4 QR 카드 명령 · 5 고양이·강아지 보면 좋아하기
+// K10 카메라는 한 번에 한 가지만 찾는다 (얼굴 / 고양이·강아지 / 움직임 / QR). 그래서 순번을 돌린다:
+//   자는 중 = 움직임 · 깨어 있음 = 얼굴 · CAT_CHECK_EVERY_S 초마다 CAT_CHECK_FOR_S 초 고양이·강아지 · A 길게 = QR 5초
+// 여기서는 "무엇이 보였나"만 알아내고, 펫의 반응은 screen1_face.h 가 한다.
+// 공식 함수: github.com/UNIHIKER/unihiker-docs docs/K10/CodeReference (AIRecognition). 실물에서는 아직 돌려 보지 않았다.
+#pragma once
+
+#if USE_CAMERA_FACE
+#include "AIRecognition.h"
+AIRecognition ai;
+#endif
+
+enum CamMode { CAM_OFF = 0, CAM_MOVE, CAM_FACE, CAM_CAT, CAM_QR };
+
+// 한 번 살펴본 결과
+struct CamSeen {
+  bool moved = false;      // 움직임이 보임 (자는 중)
+  bool face = false;       // 얼굴이 보임
+  int lookX = 0, lookY = 0;   // 얼굴이 있는 쪽 (눈을 옮길 점 수, −12 ~ 12)
+  int faceId = 0;          // 얼굴 알아보기가 끝났을 때: 1 이상 = 등록한 얼굴 번호, −1 = 모르는 얼굴, 0 = 아직 모름
+  bool pet = false;        // 고양이·강아지가 보임
+  String qr = "";          // 읽은 QR 글자
+};
+
+static CamMode gCam = CAM_OFF;
+static bool gCamReady = false;
+static unsigned long gCamPollAt = 0, gCamModeAt = 0;
+static unsigned long gQrUntil = 0;            // 이때까지 QR 을 본다
+static unsigned long gRecogAskAt = 0;         // 마지막으로 "이 얼굴 누구야" 물은 시각
+static bool gRecogWaiting = false;
+static unsigned long gEnrollUntil = 0;        // 얼굴 등록 중
+
+static const unsigned long CAM_POLL_MS = 200;
+static const unsigned long CAM_SETTLE_MS = 400;   // 모드를 바꾼 뒤 이만큼은 결과를 믿지 않는다
+static const unsigned long RECOG_EVERY_MS = 3000;
+
+static void camSet(CamMode m) {
+#if USE_CAMERA_FACE
+  if (!gCamReady || m == gCam) return;
+  gCam = m;
+  gCamModeAt = millis();
+  gRecogWaiting = false;
+  switch (m) {
+    case CAM_MOVE: ai.switchAiMode(ai.Move); ai.setMotinoThreshold(MOTION_LEVEL); break;
+    case CAM_FACE: ai.switchAiMode(ai.Face); break;
+    case CAM_CAT:  ai.switchAiMode(ai.Cat); break;
+    case CAM_QR:   ai.switchAiMode(ai.Code); break;
+    default:       ai.switchAiMode(ai.NoMode); break;
+  }
+  Serial.printf("[cam] mode %d\n", (int)m);
+#else
+  (void)m;
+#endif
+}
+
+// 켤 때 한 번. 카메라 영상은 화면에 띄우지 않는다 (공식 예제 순서를 따랐다. 실제로 안 덮이는지는 미확인)
+static void camSetup() {
+#if USE_CAMERA_FACE
+  ai.initAi();
+  k10.initBgCamerImage();
+  k10.setBgCamerImage(false);
+  ai.switchAiMode(ai.NoMode);
+  gCamReady = true;
+  camSet(CAM_FACE);
+#endif
+}
+
+// 다른 화면으로 갈 때: 카메라를 쉬게 한다
+static void camPause() { camSet(CAM_OFF); gQrUntil = 0; }
+
+// A 길게: QR 카드를 QR_WINDOW_S 초 동안 본다
+static bool camStartQr(unsigned long now) {
+  if (!gCamReady) return false;
+  gQrUntil = now + (unsigned long)QR_WINDOW_S * 1000UL;
+  camSet(CAM_QR);
+  return true;
+}
+
+// A와 B를 함께 3초: 지금 보이는 얼굴을 등록한다 (1번 얼굴 = 주인)
+static bool camEnroll(unsigned long now) {
+#if USE_CAMERA_FACE
+  if (!gCamReady) return false;
+  gQrUntil = 0;
+  camSet(CAM_FACE);
+  ai.sendFaceCmd(ENROLL);
+  gEnrollUntil = now + 4000;
+  Serial.println("[cam] enroll");
+  return true;
+#else
+  (void)now;
+  return false;
+#endif
+}
+
+static int camLookFrom(int v, int full, bool flip) {
+  if (full <= 0) return 0;
+  int d = (v - full / 2) * 12 / (full / 2);
+  if (d > 12) d = 12;
+  if (d < -12) d = -12;
+  return flip ? -d : d;
+}
+
+// CAM_POLL_MS 마다 카메라를 살핀다. 살폈으면 true 와 함께 seen 을 채운다.
+// asleep: 펫이 자는 중인가 · wantGreet: 지금 얼굴이 누구인지 물어봐도 되나 (인사한 지 오래됨)
+static bool camPoll(bool asleep, bool wantGreet, unsigned long now, CamSeen &seen) {
+  seen = CamSeen();
+#if USE_CAMERA_FACE
+  if (!gCamReady || now - gCamPollAt < CAM_POLL_MS) return false;
+  gCamPollAt = now;
+
+  // 순번 정하기
+  if (gQrUntil && now >= gQrUntil) gQrUntil = 0;
+  if (gQrUntil) camSet(CAM_QR);
+  else if (gEnrollUntil && now < gEnrollUntil) camSet(CAM_FACE);
+  else if (asleep) camSet(CAM_MOVE);
+  else if (CAT_CHECK_EVERY_S > 0 && (now / 1000) % CAT_CHECK_EVERY_S < CAT_CHECK_FOR_S) camSet(CAM_CAT);
+  else camSet(CAM_FACE);
+  if (gEnrollUntil && now >= gEnrollUntil) gEnrollUntil = 0;
+  if (now - gCamModeAt < CAM_SETTLE_MS) return true;
+
+  switch (gCam) {
+    case CAM_MOVE:
+      seen.moved = ai.isDetectContent(AIRecognition::Move);
+      break;
+    case CAM_FACE:
+      seen.face = ai.isDetectContent(AIRecognition::Face);
+      if (seen.face) {
+        seen.lookX = camLookFrom(ai.getFaceData(AIRecognition::CenterX), CAM_FRAME_W, CAM_MIRROR);
+        seen.lookY = camLookFrom(ai.getFaceData(AIRecognition::CenterY), CAM_FRAME_H, false) / 2;
+        if (gEnrollUntil) break;
+        if (gRecogWaiting && ai.isRecognized()) {
+          int id = ai.getRecognitionID();
+          seen.faceId = id > 0 ? id : -1;
+          gRecogWaiting = false;
+          Serial.printf("[cam] face id %d\n", id);
+        } else if (wantGreet && !gRecogWaiting && now - gRecogAskAt >= RECOG_EVERY_MS) {
+          gRecogAskAt = now;
+          gRecogWaiting = true;
+          ai.sendFaceCmd(RECOGNIZE);
+        } else if (gRecogWaiting && now - gRecogAskAt >= 2500) {
+          seen.faceId = -1;                 // 대답이 없으면 모르는 얼굴로 본다
+          gRecogWaiting = false;
+        }
+      } else {
+        gRecogWaiting = false;
+      }
+      break;
+    case CAM_CAT:
+      seen.pet = ai.isDetectContent(AIRecognition::Cat);
+      break;
+    case CAM_QR:
+      if (ai.isDetectContent(AIRecognition::Code)) {
+        seen.qr = ai.getQrCodeContent();
+        seen.qr.trim();
+      }
+      break;
+    default:
+      break;
+  }
+  return true;
+#else
+  (void)asleep; (void)wantGreet; (void)now;
+  return false;
+#endif
+}

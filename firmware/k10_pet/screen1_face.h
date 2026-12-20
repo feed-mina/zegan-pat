@@ -8,11 +8,19 @@
 // A = 쓰다듬기. 모든 움직임은 시계만 보고, 멈추고 기다리지 않는다.
 #pragma once
 
-#if USE_CAMERA_FACE
-#include "AIRecognition.h"
-AIRecognition ai;
-#endif
-static bool gSawFace = false;
+static bool gSawFace = false;            // 등록한 얼굴(주인)이 방금까지 보였나
+
+// 카메라 놀이 (pet_camera.h 가 "무엇이 보였나"를 알려 주고, 여기서 반응한다)
+static const unsigned long GREET_AGAIN_MS = (unsigned long)GREET_AGAIN_MIN * 60000UL;
+static bool gCamLook = false;            // 얼굴이 보여서 눈이 따라가는 중
+static int gCamDx = 0, gCamDy = 0;
+static unsigned long gGreetAt = 0;       // 마지막으로 얼굴에 인사한 시각 (0 = 아직)
+static unsigned long gOwnerUntil = 0;    // 이때까지는 주인이 보이는 것으로 친다
+static unsigned long gPetSeenAt = 0;     // 마지막으로 고양이·강아지에 반응한 시각
+static unsigned long gMoveSeenAt = 0;
+static unsigned long gNapAt = 0;         // 잠든 시각
+static String gOwnerGreet = String(OWNER_NAME) + T(" 왔다! 반가워", "! HELLO!");
+static String gQrSay = "";
 
 // ---------------------------------------------------------------------
 // 지금 얼굴
@@ -184,6 +192,8 @@ static Look buildLook() {
   L.extra = gEvent != EX_NONE ? gEvent : (gIdle == IDLE_YAWN ? EX_YAWN : EX_NONE);
   if (gIdle == IDLE_LOOK_LEFT) L.dx = -12;
   if (gIdle == IDLE_LOOK_RIGHT) L.dx = 12;
+  // 얼굴 따라보기: 딴짓·반응·이벤트가 없을 때만 눈이 얼굴 쪽을 본다
+  if (gCamLook && gIdle == IDLE_NONE && !gReactUntil && gEvent == EX_NONE && L.face != F_SLEEPY && L.face != F_DIZZY) { L.dx = gCamDx; L.dy = gCamDy; }
   if (gRoom == ROOM_COLD && !L.dimmed && L.face != F_SLEEPY && gEvent == EX_NONE) L.dx += gShiverLeft ? -2 : 2;
 
   unsigned long t = now - gEventStart;
@@ -273,6 +283,31 @@ static void wakeUp(unsigned long now) {
   if (missed) { changeMood(+5); startReaction(F_HAPPY, 2500, T("보고 싶었어!", "I MISSED YOU!"), C_PINK, true); }
   else if (greet) startReaction(F_HAPPY, 2500, greet, C_PINK);
   else startReaction(F_HAPPY, 1500, T("안녕! 깼어", "HI! I'M UP"), 0x000000);
+}
+
+// QR 카드에 적힌 글자대로 한다. 카드 글자: CHICK:FEED · CHICK:PLAY · CHICK:SLEEP · CHICK:ALARM
+static void faceOnQr(const String &q, unsigned long now) {
+  gQrUntil = 0;                               // 한 장 읽었으면 QR 보기를 끝낸다
+  Serial.printf("[cam] qr %s\n", q.c_str());
+  if (q == "CHICK:FEED") {
+    changeEnergy(+10); changeEnergy(+10);   // 한 번에 10까지만 바뀌어서 두 번
+    changeMood(+5);
+    startReaction(F_HAPPY, 2500, T("냠냠! 잘 먹었어", "YUM! THANKS"), C_GREEN);
+    petBeep(880);
+  } else if (q == "CHICK:PLAY") {
+    gReactUntil = 0;
+    noteInput(now);
+    gameBegin();                              // 가위바위보를 바로 시작
+  } else if (q == "CHICK:SLEEP") {
+    startReaction(F_SLEEPY, 5000, T("잘 자~ 쿨쿨", "GOOD NIGHT"), 0x000000);
+    if (SLEEP_AFTER_SEC > 0) gLastInputAt = now - SLEEP_AFTER_MS;   // 반응이 끝나면 바로 잠든다
+  } else if (q == "CHICK:ALARM") {
+    gQrSay = alarmNextText();
+    if (gQrSay.length() == 0) gQrSay = T("정한 알람이 없어", "NO ALARM SET");
+    startReaction(F_CURIOUS, 3500, gQrSay.c_str(), C_YEL);
+  } else {
+    startReaction(F_THINKING, 2500, T("모르는 카드야", "UNKNOWN CARD"), 0x000000);
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -397,12 +432,7 @@ static int updateBlinkIdle(unsigned long now) {
 // 화면 1의 공개 함수 (본 프로그램이 부른다)
 // ---------------------------------------------------------------------
 static void faceSetup() {
-#if USE_CAMERA_FACE
-  ai.initAi();
-  k10.initBgCamerImage();
-  k10.setBgCamerImage(false);   // 카메라 영상은 화면에 띄우지 않고 얼굴만 찾는다 (실제 동작은 미확인)
-  ai.switchAiMode(ai.Face);
-#endif
+  camSetup();                   // USE_CAMERA_FACE 0 이면 아무것도 안 한다
   unsigned long now = millis();
   noteInput(now);
   scheduleBig(now);
@@ -472,10 +502,58 @@ static bool faceTick() {
     needFace = true;
   }
 
-#if USE_CAMERA_FACE
-  static unsigned long camAt = 0;
-  if (now - camAt >= 300) { camAt = now; gSawFace = ai.isDetectContent(AIRecognition::Face); }
-#endif
+  // 1-2) 카메라 놀이
+  {
+    CamSeen seen;
+    bool asleep = gBase == F_SLEEPY && !gBaseFromEnergy && !gReactUntil;
+    bool wantGreet = gGreetAt == 0 || now - gGreetAt >= GREET_AGAIN_MS;
+    if (camPoll(asleep, wantGreet, now, seen)) {
+      // 지나가면 깨기 (잠든 지 8초는 지나야 한다. 밤에는 눈만 잠깐 뜬다)
+      if (seen.moved && asleep && now - gMoveSeenAt >= 8000 && (!gNap || now - gNapAt >= 8000)) {
+        gMoveSeenAt = now;
+        if (gNap) wakeUp(now);
+        else startReaction(F_CURIOUS, 2000, T("...누구야?", "WHO'S THERE?"), 0x000000);
+        needFace = true;
+      }
+      // 얼굴 따라보기
+      if (gCam == CAM_FACE) {
+        int dx = seen.face ? seen.lookX : 0, dy = seen.face ? seen.lookY : 0;
+        if (seen.face != gCamLook || abs(dx - gCamDx) >= 3 || abs(dy - gCamDy) >= 3) {
+          gCamLook = seen.face; gCamDx = dx; gCamDy = dy;
+          needEyes = true;
+        }
+      } else if (gCamLook) {
+        gCamLook = false;
+        needEyes = true;
+      }
+      // 등록한 얼굴 반기기 · 모르는 얼굴엔 수줍음 (GREET_AGAIN_MIN 분에 한 번)
+      if (seen.faceId > 0) {
+        gOwnerUntil = now + 15000;
+        if (wantGreet && gEvent == EX_NONE) {
+          gGreetAt = now;
+          changeMood(+5);
+          startReaction(F_HAPPY, 2500, gOwnerGreet.c_str(), C_PINK, true);
+          petBeep(988);
+          needFace = true;
+        }
+      } else if (seen.faceId < 0 && wantGreet && gEvent == EX_NONE) {
+        gGreetAt = now;
+        startReaction(F_SHY, 2500, T("누, 누구세요...?", "UM... WHO ARE YOU?"), 0x000000);
+        needFace = true;
+      }
+      // 고양이·강아지 (1분에 한 번)
+      if (seen.pet && gEvent == EX_NONE && (gPetSeenAt == 0 || now - gPetSeenAt >= 60000)) {
+        gPetSeenAt = now;
+        changeMood(+10);
+        startReaction(F_HAPPY, 3500, T("우와! 귀여운 친구다!", "WOW! A FURRY FRIEND!"), C_PINK, true);
+        petBeep(1047);
+        needFace = true;
+      }
+      // QR 카드 명령
+      if (seen.qr.length()) { faceOnQr(seen.qr, now); needFace = true; }
+    }
+    gSawFace = gOwnerUntil != 0 && now < gOwnerUntil;
+  }
 
   // 2) 잠깐 반응이 끝났나
   if (gReactUntil && now >= gReactUntil) {
@@ -488,7 +566,9 @@ static bool faceTick() {
   if (now - gBaseAt >= 250) {
     gBaseAt = now;
     // 가만히 둔 지 SLEEP_AFTER_SEC 초가 넘으면 잠든다 (반응·이벤트 중, 뒤집힌 중에는 아님)
+    bool wasNap = gNap;
     gNap = SLEEP_AFTER_SEC > 0 && !gReactUntil && gEvent == EX_NONE && gPosture != POSTURE_UPSIDE_DOWN && now - gLastInputAt >= SLEEP_AFTER_MS;
+    if (gNap && !wasNap) gNapAt = now;
     gPetAsleep = gNap || lyingSleeps();
     Face b = decideBase();
     if (b != gBase) {
@@ -558,6 +638,24 @@ static void faceActionA() {
   int base = 784 + (gPetStreak > 5 ? 5 : gPetStreak) * 60;   // 연속일수록 소리가 높아짐
   petBeep(base);
   petBeep(base + 263);
+}
+
+// A 길게 (1.2초 넘게 눌렀다 뗌): QR 카드를 QR_WINDOW_S 초 동안 본다
+static void faceHoldA() {
+  if (gameActive()) { gameOnA(); return; }
+  unsigned long now = millis();
+  if (camStartQr(now)) startReaction(F_CURIOUS, (unsigned long)QR_WINDOW_S * 1000UL, T("QR 카드를 보여 줘", "SHOW ME A QR CARD"), C_BLUE);
+  else startReaction(F_THINKING, 2000, T("카메라가 꺼져 있어", "CAMERA IS OFF"), 0x000000);
+  showFace(false);
+}
+
+// A와 B를 함께 3초: 지금 보이는 얼굴을 주인으로 기억한다
+static void faceEnroll() {
+  unsigned long now = millis();
+  gameCancel();
+  if (camEnroll(now)) { gGreetAt = 0; startReaction(F_HAPPY, 4000, T("얼굴 기억할게! 나를 봐", "LOOK AT ME! SAVING"), C_GREEN); petBeep(1175); }
+  else startReaction(F_THINKING, 2000, T("카메라가 꺼져 있어", "CAMERA IS OFF"), 0x000000);
+  showFace(false);
 }
 
 // B 짧게 (게임 중일 때만 본 프로그램이 넘겨 준다): 보, 또는 "다음에"
