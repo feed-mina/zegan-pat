@@ -70,7 +70,12 @@ static void arrivalDraw() {
   textCenter(chip, 32, C_NIGHT, 16);
 
   if (!ready) {
-    textCenter(T("불러오는 중...", "LOADING..."), 130, C_MUTED, 24);
+    if (netPaused()) {
+      textCenter(T("녹음 중이에요", "RECORDING"), 120, C_MUTED, 24);
+      textCenter(T("녹음이 끝나면 받아요", "WILL LOAD AFTER REC"), 160, C_MUTED, 16);
+    } else {
+      textCenter(T("불러오는 중...", "LOADING..."), 130, C_MUTED, 24);
+    }
     gArrMinDrawn = -2;
     return;
   }
@@ -117,11 +122,21 @@ static void arrivalDraw() {
   gArrMinDrawn = p.idx >= 0 ? (carLeft(gCars[p.idx]) + 59) / 60 : -1;
 }
 
+static bool gArrPaused = false;   // 녹음 중이라 받기를 쉬는 중인가 (안내 글을 한 번만 다시 그리려고)
+
 static bool arrivalTick() {
-  // 도착 화면에 있으면 ARRIVAL_REFRESH_MIN 분마다 새로 받는다
-  if (gTripAt == 0 || gTripRoute != gRouteCur || millis() - gTripAt >= (unsigned long)ARRIVAL_REFRESH_MIN * 60000UL) {
-    tripFetch();
-    return true;
+  bool stale = gTripAt == 0 || gTripRoute != gRouteCur || millis() - gTripAt >= (unsigned long)ARRIVAL_REFRESH_MIN * 60000UL;
+  // 녹음 중이면 새로 받지 않는다. 받아 둔 정보가 있으면 그대로 보여 주고, 없으면 "녹음이 끝나면 받아요"
+  if (netPaused()) {
+    if (!gArrPaused) { gArrPaused = true; return true; }
+    if (gTripLoading || gTripAt == 0 || gTripRoute != gRouteCur) return false;
+  } else {
+    gArrPaused = false;
+    // 도착 화면에 있으면 ARRIVAL_REFRESH_MIN 분마다 새로 받는다 (녹음이 막 끝났으면 바로)
+    if (stale) {
+      tripFetch();
+      return true;
+    }
   }
   if (gTripError.length() || gCarN == 0) return false;
   LeavePick p = leavePick();

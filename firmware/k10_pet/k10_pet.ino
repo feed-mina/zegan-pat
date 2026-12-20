@@ -138,7 +138,45 @@ void onBUp() {
   if (held >= 1000) gLongB = true; else gShortB = true;
 }
 
+// ---------------------------------------------------------------------
+// 느린 곳 찾기: 10초마다 시리얼 모니터(115200)에 한 줄 찍는다.
+//   [perf] stall 1234ms @scr 2 · draw 850ms @scr 2 · heap 45k (big 30k) · psram 3200k · rec 1 · camBg 0 · wifi 1
+//   stall = 10초 동안 프로그램이 한 바퀴 도는 데 가장 오래 걸린 시간 (버튼이 이만큼 늦게 먹는다)
+//   draw  = 화면을 통째로 다시 그리는 데 가장 오래 걸린 시간
+//   heap  = 남은 일반 메모리 (보안 연결에는 40k 쯤 필요하다) · big = 한 번에 빌릴 수 있는 가장 큰 덩어리
+// PERF_LOG 0 이면 찍지 않는다.
+// ---------------------------------------------------------------------
+#ifndef PERF_LOG
+#define PERF_LOG 1
+#endif
+static unsigned long gPerfLoopAt = 0, gPerfAt = 0, gPerfStall = 0, gPerfDraw = 0;
+static int gPerfStallScr = -1, gPerfDrawScr = -1;
+
+static void perfLoop(int scr) {
+#if PERF_LOG
+  unsigned long now = millis();
+  if (gPerfLoopAt) {
+    unsigned long gap = now - gPerfLoopAt;
+    if (gap > gPerfStall) { gPerfStall = gap; gPerfStallScr = scr; }
+  }
+  gPerfLoopAt = now;
+  if (gPerfAt == 0) gPerfAt = now;
+  if (now - gPerfAt < 10000) return;
+  gPerfAt = now;
+  Serial.printf("[perf] stall %lums @scr %d · draw %lums @scr %d · heap %uk (big %uk) · psram %uk · rec %d · camBg %d · wifi %d\n",
+                gPerfStall, gPerfStallScr, gPerfDraw, gPerfDrawScr,
+                (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024), (unsigned)(ESP.getFreePsram() / 1024),
+                (int)recBusy(), (int)gCamBg, (int)(WiFi.status() == WL_CONNECTED));
+  gPerfStall = gPerfDraw = 0;
+  gPerfStallScr = gPerfDrawScr = -1;
+#else
+  (void)scr;
+#endif
+}
+
 static void drawCurrent() {
+  unsigned long t0 = millis();
+  camBg(false);   // 그림판을 통째로 지우는 동안 뒤의 카메라 영상이 비치지 않게 먼저 끈다
   clearScreen();
   switch (gCur) {
     case SCR_FACE:     faceDraw(); break;
@@ -154,7 +192,11 @@ static void drawCurrent() {
   bool light = (gCur == SCR_FACE && !gFaceNight) || gCur == SCR_ARRIVAL || gCur == SCR_SOUND;   // 밝은 바탕
   if (gCur != SCR_ALARM) drawDots(gEnabled, gCur, light);
   k10.canvas->updateCanvas();
+  if (gCur == SCR_FACE && camWanted(millis())) camBg(true);   // 표정 화면은 다 그린 뒤에 카메라 영상을 다시 켠다 (카메라를 켜 둘 때만)
   gDirty = false;
+  unsigned long took = millis() - t0;
+  if (took > gPerfDraw) { gPerfDraw = took; gPerfDrawScr = gCur; }
+  if (took > 700) Serial.printf("[draw] screen %d took %lums\n", gCur, took);
 }
 
 void setup() {
@@ -192,6 +234,7 @@ void setup() {
 #endif
 
   if (BUILD_STEP >= 2) {
+    camBg(false);   // 와이파이를 기다리는 동안 카메라 영상이 비치지 않게. 표정 화면에 들어가면 다시 켠다
     clearScreen();
     textCenter(T("와이파이 연결 중...", "CONNECTING WIFI..."), 150, C_GREY, 16);
     k10.canvas->updateCanvas();
@@ -215,6 +258,7 @@ void loop() {
   delay(20);
   return;
 #endif
+  perfLoop(gCur);
   // 0) 알람 화면의 버튼: A = 끄기, B = 몇 분 뒤 다시, B 1초 = 끄기
   if (gCur == SCR_ALARM && (gPressA || gHoldA || gLongA || gShortB || gLongB)) {
     bool snooze = gShortB && !(gPressA || gHoldA || gLongA);
