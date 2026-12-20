@@ -204,6 +204,8 @@ static void drawCurrent() {
   if (gCur == SCR_FACE && camWanted(millis())) camBg(true);   // 표정 화면은 다 그린 뒤에 카메라 영상을 다시 켠다 (카메라를 켜 둘 때만)
   if (gCur == SCR_CAMERA) camBg(cameraWantsVideo(), true);     // 카메라 화면은 늘 영상을 켠다 (카드가 없으면 끔)
   gDirty = false;
+  static bool firstShown = false;
+  if (!firstShown) { firstShown = true; Serial.printf("[boot] first screen at %lums\n", millis()); }   // 전원을 켠 뒤 첫 화면이 뜬 때
   unsigned long took = millis() - t0;
   if (took > gPerfDraw) { gPerfDraw = took; gPerfDrawScr = gCur; }
   if (took > 700) Serial.printf("[draw] screen %d took %lums\n", gCur, took);
@@ -211,11 +213,14 @@ static void drawCurrent() {
 
 void setup() {
   Serial.begin(115200);
+  unsigned long bootT0 = millis();
   k10.begin();
   k10.initScreen(2);           // 세로 방향 (가로 240 × 세로 320)
+  unsigned long bootScreen = millis();
 #if !TEST_MODE
   camSetupBeforeCanvas();      // 공식 예제 순서: 카메라 준비는 그림판을 만들기 전에
 #endif
+  unsigned long bootCam = millis();
   k10.creatCanvas();
   k10.setScreenBackground(C_BG);
   k10.rgb->brightness(5);
@@ -236,20 +241,20 @@ void setup() {
   return;
 #endif
   faceSetup();
+  unsigned long bootFace = millis();
 
 #if HAS_SD_CARD
   k10.initSDFile();
   gSdOk = SD.begin(21) || SD.begin();   // 다른 K10 예제들이 쓰는 방법. 21번은 카드 칸 선택 핀으로 쓰인다.
   Serial.println(gSdOk ? "[sd] ok" : "[sd] failed");
 #endif
+  // 켜는 데 어디서 시간이 걸렸나 (1000 = 1초). 첫 화면이 실제로 뜬 때는 바로 뒤의 "[boot] first screen" 줄.
+  Serial.printf("[boot] screen %lums · camera %lums · canvas+face %lums · card %lums\n",
+                bootScreen - bootT0, bootCam - bootScreen, bootFace - bootCam, millis() - bootFace);
 
-  if (BUILD_STEP >= 2) {
-    camBg(false);   // 와이파이를 기다리는 동안 카메라 영상이 비치지 않게. 표정 화면에 들어가면 다시 켠다
-    clearScreen();
-    textCenter(T("와이파이 연결 중...", "CONNECTING WIFI..."), 150, C_GREY, 16);
-    k10.canvas->updateCanvas();
-    if (wifiConnect()) timeSync();
-  }
+  // 와이파이는 기다리지 않는다. 연결을 시작만 하고 바로 첫 화면을 그린다 (붙으면 wifiTick 이 시각을 맞춘다).
+  // 전에는 여기서 "와이파이 연결 중..." 을 띄우고 길게는 15초를 기다려서, 재간이가 늦게 나왔다 (2026-12-20).
+  if (BUILD_STEP >= 2) wifiStart();
 
   k10.buttonA->setPressedCallback(onADown);
   k10.buttonA->setUnPressedCallback(onAUp);   // A 도 뗄 때를 알아야 짧게·길게·3초를 가른다
@@ -371,14 +376,7 @@ void loop() {
   }
   if (changed) drawCurrent();
 
-  // 와이파이가 끊겼으면 30초마다 다시 붙어 본다
-  static unsigned long lastWifiTry = 0;
-  if (BUILD_STEP >= 2 && WiFi.status() != WL_CONNECTED && millis() - lastWifiTry > 30000) {
-    lastWifiTry = millis();
-    gWifiOk = false;
-    WiFi.reconnect();
-  } else if (WiFi.status() == WL_CONNECTED) {
-    gWifiOk = true;
-  }
+  // 와이파이: 붙은 순간 시각 맞추기, 끊겼으면 30초마다 다시 붙어 보기
+  if (BUILD_STEP >= 2) wifiTick();
   delay(20);
 }
