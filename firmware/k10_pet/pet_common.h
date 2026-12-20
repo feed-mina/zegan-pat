@@ -6,8 +6,8 @@ static const int SCR_W = 240;
 static const int SCR_H = 320;
 
 // 화면 번호. 가이드의 "화면 6개" 순서와 같다.
-// SCR_SOUND 는 B 넘기기 맨 끝, SCR_ALARM 은 알람이 울릴 때만 (B 넘기기에는 없음)
-enum ScreenId { SCR_FACE = 0, SCR_CLOCK, SCR_ARRIVAL, SCR_RECORDER, SCR_TALK, SCR_LYRICS, SCR_SOUND, SCR_ALARM, SCR_COUNT };
+// SCR_CAMERA 는 B 넘기기 맨 끝 (카메라 사진 화면, 카드가 있을 때만), 없으면 SCR_SOUND 가 끝. SCR_ALARM 은 알람이 울릴 때만 (B 넘기기에는 없음)
+enum ScreenId { SCR_FACE = 0, SCR_CLOCK, SCR_ARRIVAL, SCR_RECORDER, SCR_TALK, SCR_LYRICS, SCR_SOUND, SCR_CAMERA, SCR_ALARM, SCR_COUNT };
 
 // 화면 밝기 단계 (시계 화면에서 A로 바꾼다). 0 = 어둡게, 1 = 보통, 2 = 밝게
 static uint8_t gBright = 2;

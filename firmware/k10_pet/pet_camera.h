@@ -9,6 +9,13 @@
 // 처음에는 그림판을 먼저 만들고 카메라 영상을 끈 채로 두었는데, 그 상태에서는 실물에서 얼굴을 못 알아봤다 (2026-12-20).
 #pragma once
 
+// 카메라 사진 화면 (screen8_camera.h). config.h 에 없으면 끈 것으로 본다.
+#ifndef USE_CAMERA_SHOT
+#define USE_CAMERA_SHOT 0
+#endif
+// 카메라 영상을 쓰나: 얼굴 놀이가 켜졌거나, 카메라 사진 화면이 켜지고 카드가 있을 때
+#define CAM_IMAGE_USED (USE_CAMERA_FACE || (USE_CAMERA_SHOT && HAS_SD_CARD))
+
 #if USE_CAMERA_FACE
 #include "AIRecognition.h"
 AIRecognition ai;
@@ -39,6 +46,7 @@ static CamMode gCam = CAM_OFF;
 static unsigned long gCamUntil = 0;   // 이때까지 카메라를 켜 둔다 (CAM_WINDOW_SEC 가 0 이 아닐 때)
 static bool gCamReady = false;
 static bool gCamBg = false;   // 카메라 영상이 지금 화면 뒤에 켜져 있나
+static bool gCamImgReady = false;   // 카메라 영상(화면 뒤 배경)을 준비했나 (얼굴 놀이나 카메라 사진 화면이 켜져 있을 때)
 static unsigned long gCamPollAt = 0, gCamModeAt = 0;
 static unsigned long gQrUntil = 0;            // 이때까지 QR 을 본다
 static unsigned long gRecogAskAt = 0;         // 마지막으로 "이 얼굴 누구야" 물은 시각
@@ -72,8 +80,11 @@ static void camSet(CamMode m) {
 static void camSetupBeforeCanvas() {
 #if USE_CAMERA_FACE
   ai.initAi();
+#endif
+#if CAM_IMAGE_USED
   k10.initBgCamerImage();
   k10.setBgCamerImage(false);
+  gCamImgReady = true;
 #endif
 }
 
@@ -93,16 +104,17 @@ static void camSetupAfterCanvas() {
 // 카메라 영상(화면 뒤 배경)을 켜거나 끈다.
 // 펫 그림판을 통째로 지우는 순간(clearScreen)에는 그림판이 잠깐 투명해져서 뒤의 카메라 영상이 비친다.
 // 그래서 표정 화면에서만 켜 두고, 다른 화면에 있을 때와 화면 전체를 다시 그리는 동안에는 끈다 (2026-12-20 기기 시험 영상).
-static void camBg(bool on) {
-#if USE_CAMERA_FACE
-  if (!gCamReady) return;
-  on = on && CAM_BG_ON;
+// video = true: 카메라 사진 화면(화면 8)처럼 영상을 보여 주려고 켤 때. 이때는 CAM_BG_ON 과 상관없이 켠다.
+static void camBg(bool on, bool video = false) {
+#if CAM_IMAGE_USED
+  if (!gCamImgReady) return;
+  on = on && (CAM_BG_ON || video);
   if (on == gCamBg) return;
   gCamBg = on;
   k10.setBgCamerImage(on);
   Serial.printf("[cam] bg %d\n", (int)on);
 #else
-  (void)on;
+  (void)on; (void)video;
 #endif
 }
 
