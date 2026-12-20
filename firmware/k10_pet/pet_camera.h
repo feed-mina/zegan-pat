@@ -28,6 +28,7 @@ struct CamSeen {
 
 static CamMode gCam = CAM_OFF;
 static bool gCamReady = false;
+static bool gCamBg = false;   // 카메라 영상이 지금 화면 뒤에 켜져 있나
 static unsigned long gCamPollAt = 0, gCamModeAt = 0;
 static unsigned long gQrUntil = 0;            // 이때까지 QR 을 본다
 static unsigned long gRecogAskAt = 0;         // 마지막으로 "이 얼굴 누구야" 물은 시각
@@ -72,14 +73,31 @@ static void camSetupAfterCanvas() {
 #if USE_CAMERA_FACE
   ai.switchAiMode(ai.NoMode);
   k10.setBgCamerImage(CAM_BG_ON ? true : false);
+  gCamBg = CAM_BG_ON ? true : false;
   gCamReady = true;
   camSet(CAM_FACE);
   Serial.printf("[cam] ready (bg %d)\n", (int)CAM_BG_ON);
 #endif
 }
 
-// 다른 화면으로 갈 때: 카메라를 쉬게 한다
-static void camPause() { camSet(CAM_OFF); gQrUntil = 0; }
+// 카메라 영상(화면 뒤 배경)을 켜거나 끈다.
+// 펫 그림판을 통째로 지우는 순간(clearScreen)에는 그림판이 잠깐 투명해져서 뒤의 카메라 영상이 비친다.
+// 그래서 표정 화면에서만 켜 두고, 다른 화면에 있을 때와 화면 전체를 다시 그리는 동안에는 끈다 (2026-12-20 기기 시험 영상).
+static void camBg(bool on) {
+#if USE_CAMERA_FACE
+  if (!gCamReady) return;
+  on = on && CAM_BG_ON;
+  if (on == gCamBg) return;
+  gCamBg = on;
+  k10.setBgCamerImage(on);
+  Serial.printf("[cam] bg %d\n", (int)on);
+#else
+  (void)on;
+#endif
+}
+
+// 다른 화면으로 갈 때: 카메라를 쉬게 하고 영상도 끈다
+static void camPause() { camSet(CAM_OFF); camBg(false); gQrUntil = 0; }
 
 // A 길게: QR 카드를 QR_WINDOW_S 초 동안 본다
 static bool camStartQr(unsigned long now) {

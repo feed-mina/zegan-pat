@@ -82,10 +82,14 @@ static bool routeActive(const TripRoute &r) {
 // ---------------------------------------------------------------------
 static int httpGetJson(const String &url, JsonDocument &doc, int timeoutMs) {
   if (!gWifiOk && WiFi.status() != WL_CONNECTED) return -1;
+  unsigned long t0 = millis();
   WiFiClientSecure client;
   client.setInsecure();   // 인증서 확인을 건너뛴다. 내 서버 주소만 쓰므로 단순하게 했다.
+  // 보안 연결(인사 나누기)을 기다리는 시간. 정하지 않으면 기본이 2분이라, 메모리가 모자랄 때 화면이 수십 초 멈췄다.
+  client.setHandshakeTimeout((timeoutMs + 999) / 1000);
   HTTPClient http;
   http.begin(client, url);
+  http.setConnectTimeout(timeoutMs);
   http.setTimeout(timeoutMs);
   if (strlen(ZEGAN_PASS) > 0) http.addHeader("x-live-pass", ZEGAN_PASS);
   int code = http.GET();
@@ -94,6 +98,11 @@ static int httpGetJson(const String &url, JsonDocument &doc, int timeoutMs) {
     if (deserializeJson(doc, body.c_str(), body.length())) code = -2;
   }
   http.end();
+  // 시리얼 모니터: 무엇을 물었고, 몇 초 걸렸고, 그때 남은 메모리 (주소의 ? 뒤는 찍지 않는다)
+  int q = url.indexOf('?');
+  int h = url.indexOf('/', 8);
+  String path = url.substring(h < 0 ? 0 : h, q < 0 ? url.length() : q);
+  Serial.printf("[net] %s -> %d, %lums, heap %uk\n", path.c_str(), code, millis() - t0, (unsigned)(ESP.getFreeHeap() / 1024));
   return code;
 }
 
