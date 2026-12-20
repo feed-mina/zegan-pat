@@ -1,6 +1,6 @@
 // =====================================================================
 // K10 AI 펫 · 본 프로그램 · 재간이
-// 화면 7개 (표정 · 시계와 방 날씨 · 도착 · 녹음기 · 클로드 대화 · 가사 큐브 · 소리) + 알람 화면
+// 화면 8개 (표정 · 시계와 방 날씨 · 도착 · 녹음기 · 클로드 대화 · 가사 큐브 · 소리 · 카메라) + 알람 화면
 // 버튼 2개: B = 다음 화면 (1초 길게 = 표정 화면으로), A = 지금 화면의 일
 // 표정 화면은 가이드 2판 1~4단계 (얼굴 9개·깜빡임·딴짓, 기분·에너지, 방 날씨, 자세·흔들기, 큰 이벤트)
 // 재간이 가이드 1~4단계: 1 재간이 얼굴 · 2 소리 3단계와 밤 끄기 · 3 나갈 준비·버스 도착 새 디자인 · 4 알람
@@ -53,6 +53,7 @@ static volatile bool gSwallowA = false, gSwallowB = false;   // 함께 누르기
 #include "screen5_talk.h"
 #include "screen6_lyrics.h"
 #include "screen7_sound.h"
+#include "screen8_camera.h"   // 카메라 사진 (B 넘기기 맨 끝)
 #include "pet_test.h"        // 테스트 모드
 
 // ---------------------------------------------------------------------
@@ -76,10 +77,12 @@ static void decideScreens() {
   if (BUILD_STEP >= 5 && HAS_SD_CARD) gEnabled[SCR_RECORDER] = true;   // 카드가 없으면 건너뜀
   if (BUILD_STEP >= 6) gEnabled[SCR_TALK] = true;
   if (BUILD_STEP >= 7) gEnabled[SCR_LYRICS] = true;
+  if (BUILD_STEP >= 5 && shotEnabled()) gEnabled[SCR_CAMERA] = true;   // 카메라 사진 화면: 카드가 있을 때, 맨 끝
   gCur = SCR_FACE;
 }
 
 static void enterScreen(int id) {
+  if (gCur == SCR_CAMERA && id != SCR_CAMERA) cameraLeave();   // 연속 찍기를 멈춘다
   gCur = id;
   gLastButtonAt = millis();
   led(0x000000);
@@ -88,6 +91,7 @@ static void enterScreen(int id) {
   if (id == SCR_LYRICS) lyricsEnter();
   if (id == SCR_ARRIVAL) arrivalEnter();
   if (id == SCR_RECORDER) recorderEnter();
+  if (id == SCR_CAMERA) cameraEnter();
   gDirty = true;
   Serial.printf("[screen] %d\n", id);
 }
@@ -109,7 +113,7 @@ static void nextScreen() {
 // ---------------------------------------------------------------------
 // 버튼: 눌림 신호는 짧게 기록만 하고, 실제 일은 loop 에서 한다
 // ---------------------------------------------------------------------
-// A: 짧게 = 지금 화면의 일 (녹음기 화면: 녹음 시작 ↔ 멈춤) · 1.2초 넘게 = 길게 (표정 화면: QR 보기) · 3초 넘게 = 아주 길게 (가사 화면: 주변 노래 듣기)
+// A: 짧게 = 지금 화면의 일 (녹음기 화면: 녹음 시작 ↔ 멈춤, 카메라 화면: 사진 한 장) · 1.2초 넘게 = 길게 (표정 화면: QR 보기, 카메라 화면: 연속 찍기) · 3초 넘게 = 아주 길게 (가사 화면: 주변 노래 듣기)
 // B: 짧게 = 다음 화면 · 1초 넘게 = 표정 화면으로
 // A와 B를 함께 3초 = 얼굴 등록 (표정 화면). 버튼을 뗄 때 무엇인지 정해진다.
 static bool gBothFired = false;
@@ -176,8 +180,12 @@ static void perfLoop(int scr) {
 
 static void drawCurrent() {
   unsigned long t0 = millis();
-  camBg(false);   // 그림판을 통째로 지우는 동안 뒤의 카메라 영상이 비치지 않게 먼저 끈다
-  clearScreen();
+  if (gCur == SCR_CAMERA) {
+    k10.canvas->canvasClear();   // 카메라 화면: 검게 칠하지 않고 투명하게만 지워서 가운데로 카메라 영상이 보이게 한다
+  } else {
+    camBg(false);   // 그림판을 통째로 지우는 동안 뒤의 카메라 영상이 비치지 않게 먼저 끈다
+    clearScreen();
+  }
   switch (gCur) {
     case SCR_FACE:     faceDraw(); break;
     case SCR_CLOCK:    clockDraw(); break;
@@ -186,6 +194,7 @@ static void drawCurrent() {
     case SCR_TALK:     talkDraw(); break;
     case SCR_LYRICS:   lyricsDraw(); break;
     case SCR_SOUND:    soundDraw(); break;
+    case SCR_CAMERA:   cameraDraw(); break;
     case SCR_ALARM:    alarmDraw(); break;
   }
   if (recBusy() && gCur != SCR_RECORDER && gCur != SCR_ALARM) fillCircle(SCR_W - 10, 30, 4, C_RED);   // 다른 화면에서도 "녹음 중" 빨간 점
@@ -193,6 +202,7 @@ static void drawCurrent() {
   if (gCur != SCR_ALARM) drawDots(gEnabled, gCur, light);
   k10.canvas->updateCanvas();
   if (gCur == SCR_FACE && camWanted(millis())) camBg(true);   // 표정 화면은 다 그린 뒤에 카메라 영상을 다시 켠다 (카메라를 켜 둘 때만)
+  if (gCur == SCR_CAMERA) camBg(cameraWantsVideo(), true);     // 카메라 화면은 늘 영상을 켠다 (카드가 없으면 끔)
   gDirty = false;
   unsigned long took = millis() - t0;
   if (took > gPerfDraw) { gPerfDraw = took; gPerfDrawScr = gCur; }
@@ -299,6 +309,7 @@ void loop() {
     gHoldA = gLongA = false;
     if (gCur == SCR_FACE) { faceHoldA(); gLastButtonAt = millis(); }
     else if (gCur == SCR_LYRICS && very) { lyricsActionHoldA(); gDirty = true; gLastButtonAt = millis(); }
+    else if (gCur == SCR_CAMERA) { cameraHoldA(); gDirty = true; gLastButtonAt = millis(); }   // 카메라 화면: 연속 찍기 시작·멈춤
     else gPressA = true;
   }
   if (gPressA) {
@@ -311,15 +322,16 @@ void loop() {
       case SCR_TALK:     talkActionA(); break;
       case SCR_LYRICS:   lyricsActionA(); break;
       case SCR_SOUND:    soundActionA(); break;
+      case SCR_CAMERA:   cameraActionA(); break;
     }
     if (gCur != SCR_FACE) gDirty = true;   // 표정 화면은 바뀐 구역만 스스로 다시 그린다
     gLastButtonAt = millis();              // 녹음·대화처럼 오래 걸리는 일은 끝난 때부터 센다
   }
-  // 버튼을 눌러서 쓰는 화면(녹음·대화·소리)에서 HOME_AFTER_SEC 초 동안 버튼이 없으면 표정 화면으로 돌아간다.
+  // 버튼을 눌러서 쓰는 화면(녹음·대화·소리·카메라)에서 HOME_AFTER_SEC 초 동안 버튼이 없으면 표정 화면으로 돌아간다.
   // 켜 두고 보는 화면(시계·도착·가사)은 그대로 머문다. 알람 화면은 따로 5분 규칙이 있다.
   // 대화 화면이 듣고·생각하고·말하는 중이면 끝날 때까지 기다린다.
-  if (HOME_AFTER_SEC > 0 && gCanSwitch && gEnabled[SCR_FACE] && (gCur == SCR_RECORDER || gCur == SCR_TALK || gCur == SCR_SOUND)) {
-    bool busy = (gCur == SCR_TALK && gTalk != TALK_IDLE && gTalk != TALK_ERROR) || (gCur == SCR_RECORDER && recBusy());
+  if (HOME_AFTER_SEC > 0 && gCanSwitch && gEnabled[SCR_FACE] && (gCur == SCR_RECORDER || gCur == SCR_TALK || gCur == SCR_SOUND || gCur == SCR_CAMERA)) {
+    bool busy = (gCur == SCR_TALK && gTalk != TALK_IDLE && gTalk != TALK_ERROR) || (gCur == SCR_RECORDER && recBusy()) || (gCur == SCR_CAMERA && shotBusy());
     if (busy) gLastButtonAt = millis();
     else if (millis() - gLastButtonAt >= (unsigned long)HOME_AFTER_SEC * 1000UL) enterScreen(SCR_FACE);
   }
@@ -349,6 +361,7 @@ void loop() {
     case SCR_TALK:     changed = talkTick(); break;
     case SCR_LYRICS:   changed = lyricsTick(); break;
     case SCR_SOUND:    changed = soundTick(); break;
+    case SCR_CAMERA:   changed = cameraTick(); break;
     case SCR_ALARM: {
       bool redraw = false;
       if (alarmTick(redraw)) enterScreen(homeScreen());   // 5분 동안 안 누르면 표정 화면으로
