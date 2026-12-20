@@ -216,9 +216,10 @@ void loop() {
     if (gCur != SCR_FACE) gDirty = true;   // 표정 화면은 바뀐 구역만 스스로 다시 그린다
     gLastButtonAt = millis();              // 녹음·대화처럼 오래 걸리는 일은 끝난 때부터 센다
   }
-  // 표정 말고 다른 화면에서 HOME_AFTER_SEC 초 동안 버튼이 없으면 표정 화면으로 돌아간다.
-  // 대화 화면이 듣고·생각하고·말하는 중이면 끝날 때까지 기다린다. 알람 화면은 따로 5분 규칙이 있다.
-  if (HOME_AFTER_SEC > 0 && gCanSwitch && gEnabled[SCR_FACE] && gCur != SCR_FACE && gCur != SCR_ALARM) {
+  // 버튼을 눌러서 쓰는 화면(녹음·대화·소리)에서 HOME_AFTER_SEC 초 동안 버튼이 없으면 표정 화면으로 돌아간다.
+  // 켜 두고 보는 화면(시계·도착·가사)은 그대로 머문다. 알람 화면은 따로 5분 규칙이 있다.
+  // 대화 화면이 듣고·생각하고·말하는 중이면 끝날 때까지 기다린다.
+  if (HOME_AFTER_SEC > 0 && gCanSwitch && gEnabled[SCR_FACE] && (gCur == SCR_RECORDER || gCur == SCR_TALK || gCur == SCR_SOUND)) {
     bool busy = gCur == SCR_TALK && gTalk != TALK_IDLE && gTalk != TALK_ERROR;
     if (busy) gLastButtonAt = millis();
     else if (millis() - gLastButtonAt >= (unsigned long)HOME_AFTER_SEC * 1000UL) enterScreen(SCR_FACE);
