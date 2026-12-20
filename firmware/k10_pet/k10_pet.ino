@@ -39,6 +39,7 @@ static bool gSdOk = false;   // 메모리 카드를 읽을 수 있나
 #include "pet_trip.h"        // 도착·나갈 시각 (zegan-alerts 서버)
 #include "pet_alarm.h"       // 정한 시각 알람
 #include "pet_game.h"        // 가위바위보
+#include "pet_camera.h"      // 카메라 순번 (얼굴·움직임·고양이와 강아지·QR)
 #include "screen1_face.h"
 #include "screen2_clock.h"
 #include "screen3_arrival.h"
@@ -76,8 +77,9 @@ static void enterScreen(int id) {
   gCur = id;
   gLastButtonAt = millis();
   led(0x000000);
-  if (id != SCR_FACE) gameCancel();
+  if (id != SCR_FACE) { gameCancel(); camPause(); }
   if (id == SCR_FACE) faceEnter();
+  if (id == SCR_LYRICS) lyricsEnter();
   if (id == SCR_ARRIVAL) arrivalEnter();
   if (id == SCR_RECORDER) recorderEnter();
   gDirty = true;
@@ -101,16 +103,29 @@ static void nextScreen() {
 // ---------------------------------------------------------------------
 // 버튼: 눌림 신호는 짧게 기록만 하고, 실제 일은 loop 에서 한다
 // ---------------------------------------------------------------------
-static volatile bool gPressA = false;
+// A: 짧게 = 지금 화면의 일 · 1.2초 넘게 = 길게 (표정 화면: QR 보기) · 3초 넘게 = 아주 길게 (가사 화면: 주변 노래 듣기)
+// B: 짧게 = 다음 화면 · 1초 넘게 = 표정 화면으로
+// A와 B를 함께 3초 = 얼굴 등록 (표정 화면). 버튼을 뗄 때 무엇인지 정해진다.
+static volatile bool gPressA = false, gHoldA = false, gLongA = false;
 static volatile bool gShortB = false, gLongB = false;
-static volatile unsigned long gBDownAt = 0;
+static volatile unsigned long gADownAt = 0, gBDownAt = 0;
+static volatile bool gSwallowA = false, gSwallowB = false;   // 함께 누르기로 이미 쓴 누름은 버린다
+static bool gBothFired = false;
 
-void onA() { gPressA = true; }
+void onADown() { gADownAt = millis(); }
+void onAUp() {
+  if (gADownAt == 0) return;
+  unsigned long held = millis() - gADownAt;
+  gADownAt = 0;
+  if (gSwallowA) { gSwallowA = false; return; }
+  if (held >= 3000) gLongA = true; else if (held >= 1200) gHoldA = true; else gPressA = true;
+}
 void onBDown() { gBDownAt = millis(); }
 void onBUp() {
   if (gBDownAt == 0) return;
   unsigned long held = millis() - gBDownAt;
   gBDownAt = 0;
+  if (gSwallowB) { gSwallowB = false; return; }
   if (held >= 1000) gLongB = true; else gShortB = true;
 }
 
@@ -146,7 +161,8 @@ void setup() {
   alarmSetup();
 #if TEST_MODE
   // 테스트 모드: 카메라·와이파이 없이 화면만 넘겨 본다
-  k10.buttonA->setPressedCallback(onA);
+  k10.buttonA->setPressedCallback(onADown);
+  k10.buttonA->setUnPressedCallback(onAUp);
   k10.buttonB->setPressedCallback(onBDown);
   k10.buttonB->setUnPressedCallback(onBUp);
   tripSetup();
@@ -169,7 +185,8 @@ void setup() {
     if (wifiConnect()) timeSync();
   }
 
-  k10.buttonA->setPressedCallback(onA);
+  k10.buttonA->setPressedCallback(onADown);
+  k10.buttonA->setUnPressedCallback(onAUp);   // A 도 뗄 때를 알아야 짧게·길게·3초를 가른다
   // B 는 화면 넘기기(3단계부터)와 가위바위보의 "보"에 쓴다
   k10.buttonB->setPressedCallback(onBDown);
   k10.buttonB->setUnPressedCallback(onBUp);
@@ -181,26 +198,51 @@ void loop() {
 #if TEST_MODE
   if (gLongB) { gLongB = false; gShortB = false; testShow(0); }
   if (gShortB) { gShortB = false; testShow(gTestIdx + 1); }
-  if (gPressA) { gPressA = false; testReact(); }
+  if (gPressA || gHoldA || gLongA) { gPressA = gHoldA = gLongA = false; testReact(); }
   delay(20);
   return;
 #endif
   // 0) 알람 화면의 버튼: A = 끄기, B = 몇 분 뒤 다시, B 1초 = 끄기
-  if (gCur == SCR_ALARM && (gPressA || gShortB || gLongB)) {
-    bool snooze = gShortB && !gPressA;
-    gPressA = gShortB = gLongB = false;
+  if (gCur == SCR_ALARM && (gPressA || gHoldA || gLongA || gShortB || gLongB)) {
+    bool snooze = gShortB && !(gPressA || gHoldA || gLongA);
+    gPressA = gHoldA = gLongA = gShortB = gLongB = false;
     if (snooze) alarmSnooze(); else alarmOff();
     enterScreen(homeScreen());
     if (gCur == SCR_FACE) startReaction(F_HAPPY, 2500, snooze ? T("조금만 더 자자...", "5 MORE MIN...") : T("알람 껐어! 좋은 하루", "ALARM OFF!"), C_YEL);
   }
 
   // 1) 버튼 처리
-  if (gLongB) { gLongB = false; gShortB = false; enterScreen(SCR_FACE); }
+  // A와 B를 함께 3초 (표정 화면) = 얼굴 등록
+  if (gADownAt && gBDownAt) {
+    unsigned long now = millis();
+    if (!gBothFired && gCur == SCR_FACE && now - gADownAt >= 3000 && now - gBDownAt >= 3000) {
+      gBothFired = true;
+      gSwallowA = gSwallowB = true;
+      gLastButtonAt = now;
+      faceEnroll();
+    }
+  } else {
+    gBothFired = false;
+  }
+  if (gLongB) {
+    gLongB = false; gShortB = false;
+    if (!(gCur == SCR_LYRICS && lyricsBusy())) enterScreen(SCR_FACE);
+  }
   if (gShortB) {
     gShortB = false;
     gLastButtonAt = millis();
     if (gCur == SCR_FACE && gameWantsB()) faceActionB();   // 게임 중 B = 보
+    else if (gCur == SCR_LYRICS && lyricsWantsB()) { lyricsActionB(); gDirty = true; }   // 가사 넘겨 보기 중 B = 위로
+    else if (gCur == SCR_LYRICS && lyricsBusy()) { }        // 듣는 중에는 그대로
     else if (gCanSwitch) nextScreen();
+  }
+  // A 길게: 표정 화면 = QR 보기, 가사 화면에서 3초 넘게 = 주변 노래 듣기. 다른 화면에서는 짧게와 같다
+  if (gHoldA || gLongA) {
+    bool very = gLongA;
+    gHoldA = gLongA = false;
+    if (gCur == SCR_FACE) { faceHoldA(); gLastButtonAt = millis(); }
+    else if (gCur == SCR_LYRICS && very) { lyricsActionHoldA(); gDirty = true; gLastButtonAt = millis(); }
+    else gPressA = true;
   }
   if (gPressA) {
     gPressA = false;
@@ -216,9 +258,10 @@ void loop() {
     if (gCur != SCR_FACE) gDirty = true;   // 표정 화면은 바뀐 구역만 스스로 다시 그린다
     gLastButtonAt = millis();              // 녹음·대화처럼 오래 걸리는 일은 끝난 때부터 센다
   }
-  // 표정 말고 다른 화면에서 HOME_AFTER_SEC 초 동안 버튼이 없으면 표정 화면으로 돌아간다.
-  // 대화 화면이 듣고·생각하고·말하는 중이면 끝날 때까지 기다린다. 알람 화면은 따로 5분 규칙이 있다.
-  if (HOME_AFTER_SEC > 0 && gCanSwitch && gEnabled[SCR_FACE] && gCur != SCR_FACE && gCur != SCR_ALARM) {
+  // 버튼을 눌러서 쓰는 화면(녹음·대화·소리)에서 HOME_AFTER_SEC 초 동안 버튼이 없으면 표정 화면으로 돌아간다.
+  // 켜 두고 보는 화면(시계·도착·가사)은 그대로 머문다. 알람 화면은 따로 5분 규칙이 있다.
+  // 대화 화면이 듣고·생각하고·말하는 중이면 끝날 때까지 기다린다.
+  if (HOME_AFTER_SEC > 0 && gCanSwitch && gEnabled[SCR_FACE] && (gCur == SCR_RECORDER || gCur == SCR_TALK || gCur == SCR_SOUND)) {
     bool busy = gCur == SCR_TALK && gTalk != TALK_IDLE && gTalk != TALK_ERROR;
     if (busy) gLastButtonAt = millis();
     else if (millis() - gLastButtonAt >= (unsigned long)HOME_AFTER_SEC * 1000UL) enterScreen(SCR_FACE);
