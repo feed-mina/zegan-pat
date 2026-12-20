@@ -432,7 +432,7 @@ static int updateBlinkIdle(unsigned long now) {
 // 화면 1의 공개 함수 (본 프로그램이 부른다)
 // ---------------------------------------------------------------------
 static void faceSetup() {
-  camSetup();                   // USE_CAMERA_FACE 0 이면 아무것도 안 한다
+  camSetupAfterCanvas();        // USE_CAMERA_FACE 0 이면 아무것도 안 한다. 앞 절반(camSetupBeforeCanvas)은 본 프로그램이 그림판을 만들기 전에 부른다
   unsigned long now = millis();
   noteInput(now);
   scheduleBig(now);
@@ -553,6 +553,9 @@ static bool faceTick() {
       if (seen.qr.length()) { faceOnQr(seen.qr, now); needFace = true; }
     }
     gSawFace = gOwnerUntil != 0 && now < gOwnerUntil;
+    // 카메라 점: 얼굴이 보이는지 눈으로 확인할 수 있게 맨 위 가운데에 색 점을 찍는다
+    uint8_t mark = !gCamReady ? 0 : gSawFace ? 3 : gCamLook ? 2 : 1;
+    if (mark != gCamMark) { gCamMark = mark; redrawBars(); }
   }
 
   // 2) 잠깐 반응이 끝났나

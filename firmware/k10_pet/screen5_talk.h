@@ -30,6 +30,10 @@ static void talkDraw() {
       break;
     case TALK_ERROR:
       textCenter(gTalkError, 120, C_AMBER, 24);
+      if (gTalkError.startsWith("PI ")) {        // 파이에 못 닿았을 때: 어느 주소로 갔는지 보여 준다 (secrets.h 의 PI_URL)
+        textCenter(T("찾아간 주소", "TRIED"), 166, C_GREY, 16);
+        textCenter(String(PI_URL), 188, C_WHITE, 16);
+      }
       textCenter("A: TRY AGAIN", 268, C_GREY, 16);
       break;
     default:
@@ -85,6 +89,7 @@ static bool talkSaveReply(HTTPClient &http) {
 // A = 누르고 말하기
 static void talkActionA() {
   if (!gSdOk || gTalk == TALK_LISTEN || gTalk == TALK_THINK || gTalk == TALK_SPEAK) return;
+  if (recBusy()) { talkFail("STOP RECORDING FIRST"); return; }   // 마이크와 카드를 녹음기가 쓰는 중
   if (!gWifiOk && !wifiConnect()) { talkFail("NO WIFI"); return; }
 
   // 1) 듣기

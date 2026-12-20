@@ -267,6 +267,7 @@ static void drawDecor(const Look &L) {
 // 맨 위 기분 · 에너지 막대
 // ---------------------------------------------------------------------
 static void drawBars() {
+  if (gCamMark) fillCircle(SCR_W / 2 - 8, 26, 3, gCamMark == 3 ? C_PINK : gCamMark == 2 ? C_GREEN : C_GREY);
 #if SHOW_PET_BARS
   uint32_t lab = gFaceNight ? C_SAGE : C_MUTED;
   text(T("기분", "MOOD"), 6, 6, lab, 16);

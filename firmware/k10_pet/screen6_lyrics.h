@@ -282,6 +282,7 @@ static bool lyricsPoll(unsigned long now) {
 static void lyricsActionHoldA() {
   if (lyricsBusy()) return;
   if (!gSdOk) { lyricsSay(T("메모리 카드가 필요해요", "NEED MEMORY CARD")); return; }
+  if (recBusy()) { lyricsSay(T("녹음부터 멈춰 주세요", "STOP RECORDING FIRST")); return; }   // 마이크와 카드를 녹음기가 쓰는 중
   if (!gWifiOk && !wifiConnect()) { lyricsSay(T("와이파이가 없어요", "NO WIFI")); return; }
 
   // 1) 듣기

@@ -198,12 +198,25 @@ static void clearScreen() {
 }
 
 // 색 불빛 3개를 한 색으로. 0x000000 이면 끈다.
+// 녹음하는 동안에는 어느 화면이 무슨 색을 켜든 빨간 불이 이긴다 (녹음 중임을 어디서나 알 수 있게).
 static uint32_t gLedNow = 0xFFFFFFFF;
+static uint32_t gLedWant = 0x000000;   // 화면이 켜 달라고 한 색
+static bool gLedRec = false;           // 녹음 중
 static void led(uint32_t color) {
-  if (color == gLedNow) return;
-  gLedNow = color;
-  k10.rgb->write(-1, color);
+  gLedWant = color;
+  uint32_t show = gLedRec ? 0xFF0000 : color;
+  if (show == gLedNow) return;
+  gLedNow = show;
+  k10.rgb->write(-1, show);
 }
+static void ledRecording(bool on) {
+  if (on == gLedRec) return;
+  gLedRec = on;
+  led(gLedWant);
+}
+
+// 표정 화면 맨 위 가운데의 카메라 점: 0 = 카메라 꺼짐(안 그림) · 1 = 찾는 중(회색) · 2 = 얼굴이 보임(초록) · 3 = 등록한 얼굴(분홍)
+static uint8_t gCamMark = 0;
 
 // 소리 3단계 (가이드: 켜기 · 조용히 · 끄기). K10에는 음량 명령이 없어서 소리 길이·횟수로 나눈다.
 //   0 끄기 = 소리 없음 (화면·불빛만) · 1 조용히 = 짧은 소리 한 번 · 2 켜기 = 두 번

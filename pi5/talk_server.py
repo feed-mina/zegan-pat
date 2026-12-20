@@ -6,8 +6,11 @@ K10이 녹음한 목소리(WAV)를 POST /talk 로 받으면
   3) 대답을 목소리로 만들기 (edge-tts → ffmpeg 로 K10이 틀 수 있는 WAV)
 를 하고, 그 WAV 파일을 그대로 돌려준다. K10은 받은 파일을 메모리 카드에 저장해 스피커로 튼다.
 
-실행:  python3 talk_server.py      (설정은 같은 폴더의 .env)
-확인:  브라우저에서 http://파이주소:8080/health
+처음 한 번:  ./setup.sh                    (필요한 것 설치 + .env 만들기)
+실행:        ./run.sh   또는  python3 talk_server.py   (설정은 같은 폴더의 .env)
+혼자 점검:   ./run.sh --selftest          (K10 없이 목소리 → 받아쓰기 → 클로드 → 목소리를 한 바퀴 돌려 본다)
+확인:        브라우저에서 http://파이주소:8080/health
+켤 때마다 자동으로: ./install-service.sh
 """
 
 from __future__ import annotations
@@ -15,6 +18,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -146,6 +151,88 @@ def speak_to_wav(text: str, out_wav: str) -> None:
         Path(mp3).unlink(missing_ok=True)
 
 
+def my_address() -> str:
+    """같은 와이파이의 다른 기기가 이 파이를 찾아올 주소 (못 알아내면 빈 글자)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))   # 실제로 보내지는 않는다. 어느 랜카드로 나가는지만 알아낸다
+        return s.getsockname()[0]
+    except OSError:
+        return ""
+    finally:
+        s.close()
+
+
+def selftest() -> int:
+    """K10 없이 한 바퀴 돌려 본다. 단계마다 [통과] / [실패] 를 찍는다. 목소리 내용은 찍지만 열쇠는 찍지 않는다."""
+    failed = 0
+
+    def step(name: str, fn):
+        nonlocal failed
+        started = time.time()
+        try:
+            detail = fn()
+            print(f"[통과] {name} ({time.time() - started:.1f}초){' · ' + detail if detail else ''}", flush=True)
+            return True
+        except Exception as e:  # 점검이라 어떤 문제든 잡아서 보여 준다
+            failed += 1
+            print(f"[실패] {name}: {type(e).__name__}: {e}", flush=True)
+            return False
+
+    def check_ffmpeg():
+        if not shutil.which("ffmpeg"):
+            raise RuntimeError("ffmpeg 이 없습니다. ./setup.sh 를 다시 돌리세요")
+        return ""
+
+    def check_token():
+        if not PET_TOKEN:
+            raise RuntimeError(".env 의 PET_TOKEN 이 비어 있습니다")
+        return "PET_TOKEN 있음"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        q_wav = os.path.join(tmpdir, "q.wav")
+        a_wav = os.path.join(tmpdir, "a.wav")
+        heard = {"text": ""}
+        answer = {"text": ""}
+
+        def make_question():
+            speak_to_wav("안녕, 너는 누구야?", q_wav)
+            return f"{os.path.getsize(q_wav)} 바이트"
+
+        def hear():
+            heard["text"] = transcribe(q_wav)
+            if not heard["text"]:
+                raise RuntimeError("아무 말도 받아쓰지 못했습니다")
+            return f"들은 말: {heard['text']}"
+
+        def think():
+            answer["text"] = ask_claude(heard["text"] or "안녕, 너는 누구야?")
+            if "열쇠" in answer["text"] or "문제가 생겼" in answer["text"] or "인터넷" in answer["text"]:
+                raise RuntimeError(answer["text"])
+            return f"대답: {answer['text']}"
+
+        def say():
+            speak_to_wav(answer["text"] or "안녕하세요", a_wav)
+            return f"{os.path.getsize(a_wav)} 바이트 (K10이 받을 소리 파일)"
+
+        step("1 설정 (.env)", check_token)
+        step("2 소리 변환 프로그램 (ffmpeg)", check_ffmpeg)
+        step("3 목소리 만들기 (인터넷 필요)", make_question)
+        step("4 받아쓰기 (처음에는 모델을 내려받아 오래 걸림)", hear)
+        step("5 클로드에게 묻기 (클로드 열쇠 필요)", think)
+        step("6 대답을 목소리로", say)
+
+    addr = my_address()
+    print("")
+    if failed:
+        print(f"{failed}단계가 실패했습니다. 위의 [실패] 줄을 보세요.")
+    else:
+        print("모두 통과했습니다. 이제 ./run.sh 로 켜 두고 K10에서 A를 눌러 말해 보세요.")
+    if addr:
+        print(f'K10 secrets.h 에 적을 주소:  #define PI_URL "http://{addr}:{PORT}"')
+    return 1 if failed else 0
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "K10PetTalk/1.0"
 
@@ -161,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         if self.path == "/health":
-            self._json(200, {"ok": True, "model": CLAUDE_MODEL, "token_set": bool(PET_TOKEN)})
+            self._json(200, {"ok": True, "model": CLAUDE_MODEL, "token_set": bool(PET_TOKEN), "whisper_ready": _whisper is not None})
         else:
             self._json(404, {"error": "not_found"})
 
@@ -204,7 +291,24 @@ def main() -> int:
     if not PET_TOKEN:
         print("PET_TOKEN 이 비어 있습니다. .env.example 을 .env 로 복사해 채워 주세요.", file=sys.stderr)
         return 1
+    if "--selftest" in sys.argv:
+        return selftest()
     log(f"대화 서버 시작: 포트 {PORT}, 모델 {CLAUDE_MODEL}")
+    addr = my_address()
+    if addr:
+        log(f'K10 secrets.h 에 적을 주소:  #define PI_URL "http://{addr}:{PORT}"')
+        log(f"다른 기기 브라우저에서 확인:  http://{addr}:{PORT}/health")
+    else:
+        log("이 파이의 주소를 알아내지 못했습니다. 와이파이에 붙어 있는지 보세요 (hostname -I).")
+    # 받아쓰기 모델을 미리 불러 둔다. 안 그러면 첫 대화가 K10이 기다리는 60초를 넘길 수 있다.
+    def preload():
+        try:
+            whisper()
+            log("받아쓰기 준비 끝")
+        except Exception as e:  # 못 불러와도 서버는 켜 둔다. 첫 대화 때 다시 시도한다
+            log(f"받아쓰기 모델을 미리 불러오지 못했습니다: {type(e).__name__}: {e}")
+
+    threading.Thread(target=preload, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
     return 0
 

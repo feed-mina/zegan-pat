@@ -3,7 +3,10 @@
 // K10 카메라는 한 번에 한 가지만 찾는다 (얼굴 / 고양이·강아지 / 움직임 / QR). 그래서 순번을 돌린다:
 //   자는 중 = 움직임 · 깨어 있음 = 얼굴 · CAT_CHECK_EVERY_S 초마다 CAT_CHECK_FOR_S 초 고양이·강아지 · A 길게 = QR 5초
 // 여기서는 "무엇이 보였나"만 알아내고, 펫의 반응은 screen1_face.h 가 한다.
-// 공식 함수: github.com/UNIHIKER/unihiker-docs docs/K10/CodeReference (AIRecognition). 실물에서는 아직 돌려 보지 않았다.
+// 공식 함수: github.com/UNIHIKER/unihiker-docs docs/K10/CodeReference (AIRecognition).
+// 켜는 순서는 공식 얼굴 예제와 똑같이 맞췄다 (docs/K10/Examples "AI-Face detection"):
+//   화면 준비 → initAi → initBgCamerImage → setBgCamerImage(false) → 그림판 만들기 → NoMode → setBgCamerImage(true) → Face
+// 처음에는 그림판을 먼저 만들고 카메라 영상을 끈 채로 두었는데, 그 상태에서는 실물에서 얼굴을 못 알아봤다 (2026-12-20).
 #pragma once
 
 #if USE_CAMERA_FACE
@@ -54,15 +57,24 @@ static void camSet(CamMode m) {
 #endif
 }
 
-// 켤 때 한 번. 카메라 영상은 화면에 띄우지 않는다 (공식 예제 순서를 따랐다. 실제로 안 덮이는지는 미확인)
-static void camSetup() {
+// 켤 때 두 번에 나눠 부른다. 공식 예제 순서: 그림판(creatCanvas)을 만들기 "전"에 카메라를 준비한다.
+static void camSetupBeforeCanvas() {
 #if USE_CAMERA_FACE
   ai.initAi();
   k10.initBgCamerImage();
   k10.setBgCamerImage(false);
+#endif
+}
+
+// 그림판을 만든 "뒤": 공식 예제는 여기서 카메라 영상을 켠 다음 얼굴 찾기로 바꾼다.
+// 펫은 화면 전체를 색으로 덮어 그리므로 카메라 영상은 그 아래에 가려진다 (가려지는지는 실물 확인 전. 영상이 보이면 CAM_BG_ON 0).
+static void camSetupAfterCanvas() {
+#if USE_CAMERA_FACE
   ai.switchAiMode(ai.NoMode);
+  k10.setBgCamerImage(CAM_BG_ON ? true : false);
   gCamReady = true;
   camSet(CAM_FACE);
+  Serial.printf("[cam] ready (bg %d)\n", (int)CAM_BG_ON);
 #endif
 }
 
