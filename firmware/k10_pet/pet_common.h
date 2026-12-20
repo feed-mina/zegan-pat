@@ -97,9 +97,17 @@ static int koWidth(const String &s, int size) {
   return w;
 }
 
-// 점 글꼴로 그린다. 한 줄씩 이어진 점을 가는 사각형 하나로 그려서 그리는 횟수를 줄인다.
+// 점 글꼴로 그린다.
+// K10 의 네모·선은 "선 굵기"만큼 테두리가 붙는다 (공식 기본값 10). 그 굵기가 남은 채로 글자의 한 줄을 네모로 그리면
+// 글자가 뚱뚱해지고 옆 글자와 겹친다. 그래서 그리는 동안 굵기를 1로 두고, 점을 하나씩 찍는다 (KO_DRAW_MODE 1).
+// KO_DRAW_MODE 0 은 이어진 점을 가는 네모 하나로 그리는 예전 방식 (빠르지만 판에 따라 굵게 나올 수 있다).
+#ifndef KO_DRAW_MODE
+#define KO_DRAW_MODE 1
+#endif
+static uint8_t gLineW = 10;   // 지금 K10 에 걸려 있는 선 굵기 (line() 이 바꾼다)
 static void koDraw(const String &s, int x, int y, uint32_t color, int size) {
   const KoFont &f = size >= 24 ? KO_FONT24 : KO_FONT16;
+  k10.canvas->canvasSetLineWidth(1);
   for (const char *p = s.c_str(); *p; ) {
     uint16_t cp = utf8Next(p);
     const KoFont *ff = &f;
@@ -118,6 +126,10 @@ static void koDraw(const String &s, int x, int y, uint32_t color, int size) {
       int run = -1;
       for (int c = 0; c <= g->w; c++) {
         bool on = c < g->w && (row[c >> 3] & (0x80 >> (c & 7)));
+#if KO_DRAW_MODE
+        if (on) k10.canvas->canvasPoint(x + c, yy + r, color);
+        continue;
+#endif
         if (on && run < 0) run = c;
         if (!on && run >= 0) {
           k10.canvas->canvasRectangle(x + run, yy + r, c - run, 1, color, color, true);
@@ -127,6 +139,7 @@ static void koDraw(const String &s, int x, int y, uint32_t color, int size) {
     }
     x += g->w;
   }
+  k10.canvas->canvasSetLineWidth(gLineW);   // 도형은 전과 똑같이 그려지게 굵기를 되돌린다
 }
 #endif
 
@@ -171,6 +184,9 @@ static void fillCircle(int x, int y, int r, uint32_t c) {
 
 // 선 긋기. w 는 굵기
 static void line(int x1, int y1, int x2, int y2, uint32_t c, int w = 4) {
+#if KOREAN_TEXT
+  gLineW = w;
+#endif
   k10.canvas->canvasSetLineWidth(w);
   k10.canvas->canvasLine(x1, y1, x2, y2, dim(c));
 }
