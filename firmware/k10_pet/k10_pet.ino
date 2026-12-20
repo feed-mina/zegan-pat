@@ -43,6 +43,7 @@ static volatile bool gSwallowA = false, gSwallowB = false;   // 함께 누르기
 
 #include "pet_common.h"
 #include "pet_net.h"
+#include "pet_ble.h"        // 블루투스 시험 (config.h USE_BLE 1 일 때만 켜진다)
 #include "pet_mood.h"        // 기분·에너지·방 날씨 (모든 화면이 같이 씀)
 #include "motion_sensor.h"   // 흔들기·자세
 #include "face_display.h"    // 얼굴 그리기
@@ -152,6 +153,8 @@ void onBUp() {
 //   stall = 10초 동안 프로그램이 한 바퀴 도는 데 가장 오래 걸린 시간 (버튼이 이만큼 늦게 먹는다)
 //   draw  = 화면을 통째로 다시 그리는 데 가장 오래 걸린 시간
 //   heap  = 남은 일반 메모리 (보안 연결에는 40k 쯤 필요하다) · big = 한 번에 빌릴 수 있는 가장 큰 덩어리
+//   low   = 켠 뒤 지금까지 가장 적게 남았던 때 (10초 사이에 지나간 무거운 순간도 여기 남는다)
+//   ble   = 블루투스: 0 꺼짐 · 1 신호 내보내는 중 · 2 폰이 붙음
 // PERF_LOG 0 이면 찍지 않는다.
 // ---------------------------------------------------------------------
 #ifndef PERF_LOG
@@ -171,10 +174,11 @@ static void perfLoop(int scr) {
   if (gPerfAt == 0) gPerfAt = now;
   if (now - gPerfAt < 10000) return;
   gPerfAt = now;
-  Serial.printf("[perf] stall %lums @scr %d · draw %lums @scr %d · heap %uk (big %uk) · psram %uk · rec %d · camBg %d · wifi %d\n",
+  Serial.printf("[perf] stall %lums @scr %d · draw %lums @scr %d · heap %uk (big %uk, low %uk) · psram %uk · rec %d · camBg %d · wifi %d · ble %d\n",
                 gPerfStall, gPerfStallScr, gPerfDraw, gPerfDrawScr,
-                (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024), (unsigned)(ESP.getFreePsram() / 1024),
-                (int)recBusy(), (int)gCamBg, (int)(WiFi.status() == WL_CONNECTED));
+                (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024), (unsigned)(ESP.getMinFreeHeap() / 1024),
+                (unsigned)(ESP.getFreePsram() / 1024),
+                (int)recBusy(), (int)gCamBg, (int)(WiFi.status() == WL_CONNECTED), bleState());
   gPerfStall = gPerfDraw = 0;
   gPerfStallScr = gPerfDrawScr = -1;
 #else
@@ -259,6 +263,7 @@ void setup() {
   // 와이파이는 기다리지 않는다. 연결을 시작만 하고 바로 첫 화면을 그린다 (붙으면 wifiTick 이 시각을 맞춘다).
   // 전에는 여기서 "와이파이 연결 중..." 을 띄우고 길게는 15초를 기다려서, 재간이가 늦게 나왔다 (2026-12-20).
   if (BUILD_STEP >= 2) wifiStart();
+  bleSetup();   // USE_BLE 0 이면 아무것도 안 한다
 
   k10.buttonA->setPressedCallback(onADown);
   k10.buttonA->setUnPressedCallback(onAUp);   // A 도 뗄 때를 알아야 짧게·길게·3초를 가른다
@@ -382,5 +387,6 @@ void loop() {
 
   // 와이파이: 붙은 순간 시각 맞추기, 끊겼으면 30초마다 다시 붙어 보기
   if (BUILD_STEP >= 2) wifiTick();
+  bleTick(gCur);
   delay(20);
 }

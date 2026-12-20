@@ -6,7 +6,13 @@ static bool gWifiOk = false;
 // 와이파이 기본 설정 (연결을 시작할 때 한 번)
 static void wifiPrepare() {
   WiFi.mode(WIFI_STA);
+  // 블루투스를 같이 켤 때는 와이파이 쉬기(절전)를 켜 둬야 한다. 안테나 하나를 둘이 번갈아 쓰기 때문이고, 끄면 판이 멈출 수 있다.
+  // 블루투스를 안 쓸 때는 전처럼 쉬기를 꺼서 응답을 빠르게 한다.
+#if defined(USE_BLE) && USE_BLE
+  WiFi.setSleep(true);
+#else
   WiFi.setSleep(false);
+#endif
   WiFi.setAutoReconnect(true);
 }
 
