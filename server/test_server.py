@@ -1,4 +1,4 @@
-"""재간이 집 시험. python3 -B server/test_server.py  (필요한 것: pillow, websockets, 글꼴 fonts-noto-cjk · fonts-noto-core. 받아쓰기·목소리·헤르메스·구글은 가짜로 바꾼다)"""
+"""재간이 집 시험. python3 -B server/test_server.py  (필요한 것: numpy, pillow, websockets, 글꼴 fonts-noto-cjk · fonts-noto-core. 받아쓰기·목소리·헤르메스·구글은 가짜로 바꾼다)"""
 import base64
 import http.client
 import json
@@ -20,6 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app  # noqa: E402
 import connect_hermes as ch  # noqa: E402
 import interp  # noqa: E402
+
+REAL_TRANSCRIBE = app.voice.transcribe
 
 
 class Hermes(BaseHTTPRequestHandler):
@@ -293,6 +295,53 @@ class Test(unittest.TestCase):
         long = "This is a very long sentence that keeps going " * 8
         for src, dst in (("明日は雨です。", "내일은 비가 와요."), (long, "아주 긴 문장입니다 " * 30), ("你好", "x" * 300)):
             self.assertEqual(len(interp.picture(src, dst)), 13440)
+
+    def test_hearing(self):
+        """진짜 load_wav 로 K10 모양의 녹음을 연다. 받아쓰기 모델만 가짜다."""
+        import types
+        import numpy as np
+
+        def wav(left, right, rate=16000):
+            p = os.path.join(TMP.name, "hear.wav")
+            with wave.open(p, "wb") as w:
+                w.setnchannels(2); w.setsampwidth(2); w.setframerate(rate)
+                w.writeframes(np.stack([left, right], 1).astype("<i2").tobytes())
+            return p
+
+        t = np.arange(16000 * 5) / 16000
+        tone, none = np.sin(2 * np.pi * 220 * t), np.zeros(len(t))
+        for size in (8000, 400, 60):                                              # 작게 녹음돼도 같은 크기로 키운다
+            got = app.voice.load_wav(wav(none + 900, tone * size + 900))          # 한쪽 마이크만 들리고, 둘 다 치우쳐 있다
+            self.assertEqual((got.dtype, len(got)), (np.float32, 80000))
+            self.assertAlmostEqual(float(np.abs(got).max()), 0.5, delta=0.03)
+        self.assertEqual(len(app.voice.load_wav(wav(tone[:40000] * 900, none[:40000], 8000))), 80000)
+        for quiet in (wav(none + 900, none), wav(tone[:100] * 9000, none[:100])):
+            with self.assertRaises(app.voice.TooQuiet):
+                app.voice.load_wav(quiet)
+
+        calls = []
+
+        def model(answers):
+            def transcribe(sound, language, beam_size, vad_filter):
+                assert isinstance(sound, np.ndarray)                              # 파일 이름을 넘기면 av 부품이 열다가 고장 난다
+                calls.append(vad_filter)
+                return [types.SimpleNamespace(text=x, no_speech_prob=n, avg_logprob=-0.3) for x, n in answers.get(vad_filter, [])], None
+            return lambda: types.SimpleNamespace(transcribe=transcribe)
+
+        loud, old, fake = wav(tone * 3000, none), app.voice.whisper, app.voice.transcribe
+        app.voice.transcribe = REAL_TRANSCRIBE
+        try:
+            app.voice.whisper = model({True: [(" 안녕", 0.1)]})
+            self.assertEqual((app.voice.listen(loud)[0], calls), ("안녕", [True]))
+            app.voice.whisper = model({False: [(" 재간아", 0.2), (" 시청해 주셔서 감사합니다", 0.9)]})
+            self.assertEqual(app.voice.listen(loud)[0], "재간아")                 # 지어낸 말은 버린다
+            app.voice.whisper = model({})
+            self.assertIn("못 알아들었어요", app.voice.listen(loud)[1])
+            self.assertIn("거의 안 들렸어요", app.voice.listen(wav(none, none))[1])
+            app.voice.whisper = lambda: 1 / 0
+            self.assertIn("고장", app.voice.listen(wav(tone * 3000, none))[1])
+        finally:
+            app.voice.whisper, app.voice.transcribe = old, fake
 
     def test_tidy(self):
         long = "이것은 아주 긴 대답이에요. " * 30

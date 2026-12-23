@@ -1,34 +1,32 @@
-// 화면 6 · 가사 큐브 (만드는 순서 7번 + 2026-12-20 음악 기능)
-// 노래가 없을 때: config.h 의 단어를 한 번에 하나씩 크게 띄운다 (예전 가사 큐브). A = 멈춤 / 다시 재생
+// 화면 6 · 유튜브 뮤직 (만드는 순서 7번 + 2026-12-20 음악 기능)
+// 노래가 없을 때: 폰의 유튜브 뮤직과 이어지는 중인지, 무엇을 하면 되는지 보여 준다. A = 지금 다시 확인
+//   (2026-12-23: 단어를 하나씩 띄우던 가사 큐브는 뺐다)
 // 노래가 있을 때: 서버(zegan-alerts)가 알려 준 "지금 노래"의 가사를 띄운다. 화면은 세 가지다.
 //   (가) 박자 가사가 있으면   노래에 맞춰 한 줄씩 저절로.            A = 멈춤 / 다시 따라가기
 //   (나) 글 가사만 있으면     가사 전체를 넘겨 본다.                 A = 아래 · B = 위 · B 1초 = 나가기
 //   (다) 가사가 없으면        곡 이름과 가수만
 // A 3초: 주변에 나오는 노래를 RECOGNIZE_SECONDS 초 듣고(파란 불) 서버로 보내(보라 불) 곡을 알아낸다(초록 불).
 //        녹음은 카드를 거치므로 메모리 카드가 있어야 한다. 알아낸 곡은 (나) 넘겨 보기로 보여 준다.
-// 서버 창구 (zegan-alerts 에 같이 만든다. 없으면 404 → 예전 가사 큐브로 돈다):
+// 서버 창구 (zegan-alerts 에 같이 만든다. 없으면 404 → 서버를 새로 올리라는 안내):
 //   GET  /api/pet/music?have=<곡 id>   → { id, title, artist, kind: sync|plain|none, posMs, playing, lines: [{ t, s }] }
 //   POST /api/pet/recognize (녹음 파일) → { found, id, title, artist, kind, lines }
 // 실물에서는 아직 돌려 보지 않았다.
 #pragma once
 
-static const char *LYRICS[] = LYRIC_WORDS;
-static const int LYRIC_N = sizeof(LYRICS) / sizeof(LYRICS[0]);
-static int gLyricI = 0;
-static bool gLyricPlay = true;
-static unsigned long gLyricAt = 0;
+static int gMusicCode = 0;          // 서버의 마지막 대답 번호. 0 = 아직 안 물어봄
+static int gMusicShown = -9999;     // 화면에 그려 둔 상태 (바뀌면 다시 그린다)
 
 // ---------------------------------------------------------------------
 // 가사 보관
 // ---------------------------------------------------------------------
-enum LyrKind { LYK_DEMO = 0, LYK_SYNC, LYK_PLAIN, LYK_TITLE };
+enum LyrKind { LYK_IDLE = 0, LYK_SYNC, LYK_PLAIN, LYK_TITLE };
 struct LyrRow { long ms = -1; String s; };       // 박자 가사: ms = 그 줄이 나오는 때. 넘겨 보기: 화면 한 줄
 static const int LYR_MAX = 240;
 static const int LYR_W = 224;                     // 글자가 들어가는 폭 (점)
 static const int LYR_PAGE_ROWS = 10;              // 넘겨 보기 한 쪽의 줄 수
 static LyrRow gLyr[LYR_MAX];
 static int gLyrN = 0;
-static LyrKind gLyrKind = LYK_DEMO;
+static LyrKind gLyrKind = LYK_IDLE;
 static String gLyrTitle = "", gLyrArtist = "";
 static String gLyrPhoneId = "";                   // 폰에서 트는 곡 (서버가 붙인 id)
 static bool gLyrHeard = false;                    // 지금 보이는 곡이 "들어서 알아낸 곡"인가
@@ -86,7 +84,7 @@ static int lyrWrap(const String &src, String out[], int maxOut) {
 static void lyricsClear() {
   for (int i = 0; i < gLyrN; i++) gLyr[i].s = "";
   gLyrN = 0;
-  gLyrKind = LYK_DEMO;
+  gLyrKind = LYK_IDLE;
   gLyrTitle = ""; gLyrArtist = "";
   gLyrHeard = false;
   gLyrPage = 0;
@@ -184,6 +182,41 @@ static void lyricsDrawSong() {
   textCenter(String(T("A 아래 · B 위 · ", "A DOWN · B UP · ")) + String(gLyrPage + 1) + "/" + String(pages), 268, C_GREY, 16);
 }
 
+// 노래가 없을 때: 유튜브 뮤직과 이어졌는지. −1 = 와이파이 없음 · 0 = 묻는 중 · 200 = 서버까지는 됨(폰에서 온 노래가 없음) · 나머지 = 오류
+static int musicState() { return !gWifiOk ? -1 : gMusicCode < 0 ? -2 : gMusicCode; }
+
+static void musicDrawIdle() {
+  int s = gMusicShown = musicState();
+  drawTag(T("유튜브 뮤직", "YOUTUBE MUSIC"));
+  // 가운데 음표
+  uint32_t c = s == 200 ? C_YEL : s == 0 ? C_BLUE : C_AMBER;
+  fillCircle(106, 104, 11, c);
+  fillCircle(140, 96, 11, c);
+  line(115, 102, 115, 58, c, 5);
+  line(149, 94, 149, 50, c, 5);
+  line(115, 58, 149, 50, c, 9);
+#if !MUSIC_SYNC
+  textCenter(T("config.h 의 MUSIC_SYNC 를", "SET MUSIC_SYNC"), 146, C_WHITE, 16);
+  textCenter(T("1 로 바꾸면 이어져요", "TO 1 IN config.h"), 170, C_WHITE, 16);
+#else
+  if (s == 200) {
+    textCenter(T("노래를 기다려요", "WAITING"), 132, C_WHITE, 24);
+    textCenter(T("폰에서 유튜브 뮤직을 틀면", "PLAY YOUTUBE MUSIC"), 170, C_WHITE, 16);
+    textCenter(T("여기에 가사가 떠요", "ON YOUR PHONE"), 190, C_WHITE, 16);
+    textCenter(T("안 뜨면 폰의 Zegan 앱에서", "NOT SHOWING? OPEN ZEGAN APP"), 220, C_GREY, 16);
+    textCenter(T("유튜브 뮤직을 켜 주세요", "AND TURN MUSIC ON"), 240, C_GREY, 16);
+  } else if (s == 0) {
+    textCenter(T("연결하는 중...", "CONNECTING..."), 140, C_WHITE, 24);
+  } else {
+    textCenter(T("아직 안 이어졌어요", "NOT CONNECTED"), 132, C_AMBER, 24);
+    textCenter(s == -1 ? String(T("와이파이가 없어요", "NO WIFI")) : s == -2 ? String(T("서버를 못 찾았어요", "SERVER NOT FOUND"))
+               : s == 401 ? String(T("암호(ZEGAN_PASS)가 달라요", "WRONG ZEGAN_PASS")) : s == 404 ? String(T("서버를 새로 올려 주세요", "UPDATE THE SERVER"))
+               : String(T("서버 오류 ", "SERVER ERROR ")) + String(s), 176, C_WHITE, 16);
+  }
+#endif
+  textCenter(T("A: 다시 확인 · 3초: 주변 듣기", "A: CHECK · HOLD A: LISTEN"), 268, C_GREY, 16);
+}
+
 static void lyricsDraw() {
   switch (gLyrRec) {
     case LR_LISTEN:
@@ -211,19 +244,14 @@ static void lyricsDraw() {
     default:
       break;
   }
-  if (gLyrKind != LYK_DEMO) { lyricsDrawSong(); return; }
+  if (gLyrKind != LYK_IDLE) { lyricsDrawSong(); return; }
   // 노래를 틀어서 막 열렸을 때: 가사를 받는 동안
   if (gMusicOpening) {
     drawTag(T("가사", "LYRICS"));
     textCenter(T("가사를 가져오는 중...", "LOADING LYRICS..."), 140, C_GREY, 16);
     return;
   }
-  // 노래가 없을 때: 예전 가사 큐브
-  drawTag(T("가사 큐브", "LYRIC CUBE"));
-  String w = LYRICS[gLyricI % LYRIC_N];
-  textCenter(w, 140, C_WHITE, 24);
-  textCenter(w, 141, C_WHITE, 24);
-  textCenter(gLyricPlay ? T("노래를 기다려요 · A 3초: 듣기", "PLAYING · HOLD A: LISTEN") : T("멈춤", "PAUSED"), 268, C_GREY, 16);
+  musicDrawIdle();
 }
 
 static void lyricsShow(LyrRec r, uint32_t ledColor) {
@@ -320,6 +348,7 @@ static bool lyricsPoll(unsigned long now) {
     if (gAsk != 2) return false;
   }
   gAsk = 0;   // 대답을 읽는다
+  gMusicCode = gAns.code ? gAns.code : -1;
   gLyrPollAt = now ? now : 1;
   gLyrPollGap = (unsigned long)MUSIC_POLL_SEC * 1000UL;
   if (gAns.code != 200) { gLyrPollGap = 30000; return false; }   // 서버에 창구가 없거나 끊김: 30초 뒤 다시
@@ -447,12 +476,7 @@ static bool lyricsTick() {
     if (gLyrFollow && lyricsIdx() != gLyrShownIdx) changed = true;
     return changed;
   }
-  if (gLyrKind != LYK_DEMO) return changed;
-  if (gLyricPlay && now - gLyricAt >= LYRIC_MS) {
-    gLyricAt = now;
-    gLyricI = (gLyricI + 1) % LYRIC_N;
-    changed = true;
-  }
+  if (gLyrKind == LYK_IDLE && musicState() != gMusicShown) changed = true;
   return changed;
 }
 
@@ -462,7 +486,7 @@ static void lyricsActionA() {
   if (gLyrRec == LR_MSG) { gLyrRec = LR_IDLE; return; }
   if (gLyrKind == LYK_SYNC) { gLyrFollow = !gLyrFollow; return; }          // 멈춤 / 다시 따라가기
   if (gLyrKind == LYK_PLAIN) { if (gLyrPage < lyricsPages() - 1) gLyrPage++; return; }   // 아래로
-  if (gLyrKind == LYK_DEMO) { gLyricPlay = !gLyricPlay; gLyricAt = millis(); }
+  if (gLyrKind == LYK_IDLE) { gMusicCode = 0; gLyrPollAt = 0; }            // 지금 바로 다시 묻는다
 }
 
 // B 짧게 (넘겨 보기 중일 때만 본 프로그램이 넘겨 준다) = 위로

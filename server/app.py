@@ -165,13 +165,9 @@ def work(job: Job, audio: bytes) -> None:
         with one_at_a_time, tempfile.TemporaryDirectory() as tmp:
             q, a = os.path.join(tmp, "q.wav"), os.path.join(tmp, "a.wav")
             Path(q).write_bytes(audio)
-            try:
-                heard = voice.transcribe(q)
-            except Exception as e:  # 받아쓰기가 안 돼도 재간이가 말은 하게 한다
-                log(f"받아쓰기 실패: {type(e).__name__}")
-                heard = ""
+            heard, sorry = voice.listen(q)
             times.append(time.monotonic() - started)
-            job.answer = ask_hermes(heard) if heard else "잘 못 들었어요. 다시 말해 주세요."
+            job.answer = ask_hermes(heard) if heard else sorry
             times.append(time.monotonic() - started)
             try:
                 voice.speak_to_wav(job.answer, a)
@@ -394,7 +390,19 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def check() -> int:
+    """받아쓰기가 되는지 한마디로 시험한다. install.sh 가 부른다."""
+    try:
+        print("받아쓰기: 돼요 · 들은 말: " + voice.check_hearing())
+        return 0
+    except Exception as e:
+        print(f"받아쓰기: 안 돼요 · {type(e).__name__}: {e}")
+        return 1
+
+
 def main() -> int:
+    if "--check" in sys.argv:
+        return check()
     if len(PET_TOKEN) < 16 or len(GALLERY_PASS) < 8:
         print("PET_TOKEN(16자 이상)과 GALLERY_PASS(8자 이상)가 필요합니다. install.sh 를 쓰면 저절로 만들어집니다.", file=sys.stderr)
         return 1

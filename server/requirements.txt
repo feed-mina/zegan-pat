@@ -1,4 +1,6 @@
 faster-whisper>=1.0,<2
+av<19
+numpy
 edge-tts>=6.1
 pillow>=11
 websockets>=15,<18

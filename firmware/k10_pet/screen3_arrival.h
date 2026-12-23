@@ -103,14 +103,16 @@ static void arrivalDraw() {
     } else {
       textCenter(gTripError, 120, C_ORANGE, 24);
     }
-    textCenter(T("A: 다시 받기", "A: TRY AGAIN"), 268, C_MUTED, 16);
+    textCenter(tripPlace(r), 176, C_NIGHT, 16);   // 엉뚱한 곳을 보고 있지 않은지 알 수 있게
+    textCenter(gRouteN > 1 ? T("A: 다음 구간", "A: NEXT ROUTE") : T("A: 다시 받기", "A: TRY AGAIN"), 268, C_MUTED, 16);
     led(0x000000);
     gArrMinDrawn = -2;
     return;
   }
 
   // 나갈 시각 (시간을 알면 큰 시각, 모르면 큰 남은 분)
-  textCenter(T("나갈 시각", "LEAVE AT"), 62, C_MUTED, 16);
+  bool guess = p.idx >= 0 && gCars[p.idx].stops > 0;   // 몇 역 전인지만 알아서 어림한 시각
+  textCenter(guess ? T("나갈 시각 (어림)", "LEAVE AT (ABOUT)") : T("나갈 시각", "LEAVE AT"), 62, C_MUTED, 16);
   int now = nowMinOfDay();
   if (p.idx < 0) {
     textCenter(leaveText(p), 100, C_ORANGE, 24);
@@ -132,10 +134,18 @@ static void arrivalDraw() {
   for (int i = 0; i < gCarN && i < 2; i++) {
     const TripCar &c = gCars[i];
     int w = routeBadge(28, y, c);
-    text(routeRest(c), 28 + w + 8, y + 3, C_NIGHT, 16);
     int l = carLeft(c);
-    String mm = l <= 30 ? String(T("곧", "NOW")) : String((l + 59) / 60) + T("분", "M");
-    text(mm, 212 - textWidth(mm, 24), y - 2, i == p.idx ? C_NIGHT : C_MUTED, 24);
+    bool stops = l > 30 && c.stops > 0;   // 몇 분인지 몰라 "4역 전"으로 보여 줄 차. 글이 길어서 작은 글씨로 쓴다
+    String mm = l <= 30 ? String(T("곧", "NOW")) : stops ? String(c.stops) + (c.kind == 'B' ? T("곳 전", " STOPS") : T("역 전", " STOPS")) : String((l + 59) / 60) + T("분", "M");
+    int mx = 212 - textWidth(mm, stops ? 16 : 24);
+    String rest = routeRest(c);
+    while (rest.length() && 28 + w + 8 + textWidth(rest, 16) > mx - 4) {   // 행선지가 길면 뒤 글자를 뺀다 (겹치지 않게)
+      int cut = rest.length() - 1;
+      while (cut > 0 && ((unsigned char)rest[cut] & 0xC0) == 0x80) cut--;
+      rest = rest.substring(0, cut);
+    }
+    text(rest, 28 + w + 8, y + 3, C_NIGHT, 16);
+    text(mm, mx, stops ? y + 3 : y - 2, i == p.idx ? C_NIGHT : C_MUTED, stops ? 16 : 24);
     if (i == 0 && gCarN > 1) fillRect(28, y + 32, 184, 1, 0xF0EBDC);
     y += 40;
   }

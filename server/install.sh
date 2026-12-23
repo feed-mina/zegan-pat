@@ -61,6 +61,7 @@ if [ -n "$(get TRAEFIK_NETWORK)" ]; then docker compose -f docker-compose.yml -f
 else docker compose up -d --build; fi
 
 # 5) 확인
+echo "잘 되는지 확인하고 있어요. 1~2분 걸려요."
 url="https://$(get DOMAIN)"; home=no; talk=no; i=0
 while [ $i -lt 45 ]; do
   [ $home = yes ] || ! curl -fsS --max-time 5 "$url/health" >/dev/null 2>&1 || home=yes
@@ -68,10 +69,13 @@ while [ $i -lt 45 ]; do
   [ "$home$talk" = yesyes ] && break
   i=$((i + 1)); sleep 4
 done
+ear=$(docker exec jaegan python server/app.py --check 2>/dev/null) && hear=yes || hear=no    # 한마디를 만들어 받아써 본다
+ear=$(printf '%s\n' "$ear" | tail -n 1)
 echo
+echo "${ear:-받아쓰기: 시험을 못 했어요}"
 [ $home = yes ] && echo "사진첩: 열렸어요" || echo "사진첩: 아직 안 열려요"
 [ $talk = yes ] && echo "헤르메스: 연결됐어요" || echo "헤르메스: 아직 연결이 안 돼요"
-if [ "$home$talk" != yesyes ]; then
+if [ "$home$talk$hear" != yesyesyes ]; then
   echo "아래 글을 알려 주세요."; docker compose logs --tail 15; exit 1
 fi
 cat <<END

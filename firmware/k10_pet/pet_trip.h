@@ -53,6 +53,39 @@ static void splitKeys(TripRoute &r, const char *csv) {
   }
 }
 
+// 구간을 더 적는 칸 (config.h 의 ARRIVAL_MORE): "종류|타는 곳|이름|걷는 분|노선" 을 ; 로 잇는다
+#ifndef ARRIVAL_MORE
+#define ARRIVAL_MORE ""
+#endif
+static int gRouteOwn = 1;   // config.h 에 적은 구간 수 (서버 구간은 이 뒤에 붙는다)
+
+static void tripMore() {
+  String all = ARRIVAL_MORE;
+  int from = 0;
+  while (from < (int)all.length() && gRouteN < MAX_ROUTES) {
+    int end = all.indexOf(';', from);
+    if (end < 0) end = all.length();
+    String part[5];
+    int at = from;
+    for (int i = 0; i < 5 && at <= end; i++) {
+      int bar = i == 4 ? end : all.indexOf('|', at);
+      if (bar < 0 || bar > end) bar = end;
+      part[i] = all.substring(at, bar);
+      part[i].trim();
+      at = bar + 1;
+    }
+    from = end + 1;
+    if ((part[0] != "subway" && part[0] != "gbus" && part[0] != "sbus") || !part[1].length()) continue;
+    TripRoute &r = gRoutes[gRouteN++];
+    r = TripRoute();
+    r.type = part[0];
+    r.target = part[1];
+    r.label = part[2].length() ? part[2] : part[1];
+    r.walk = part[3].toInt();
+    splitKeys(r, part[4].c_str());
+  }
+}
+
 static void tripSetup() {
   TripRoute &r = gRoutes[0];
   r.type = ARRIVAL_TYPE;
@@ -70,6 +103,14 @@ static void tripSetup() {
   r.lead = LEAVE_LEAD_MIN;
   r.fromServer = false;
   gRouteN = 1;
+  tripMore();
+  gRouteOwn = gRouteN;
+}
+
+// 어디를 보고 있나: "강남역 전철" · "정류소 23285 버스"
+static String tripPlace(const TripRoute &r) {
+  if (r.type == "subway") return r.target + T("역 전철", " STATION");
+  return T("정류소 ", "STOP ") + r.target + T(" 버스", "");
 }
 
 // 지금(한국 시각)이 이 구간의 알림 시간대 안인가. 시간을 모르면 false
@@ -135,7 +176,7 @@ static void loadServerPlans() {
   JsonDocument doc;
   int code = httpGetJson(String(ZEGAN_URL) + "/api/live/alert", doc, 6000);
   if (code != 200) { Serial.printf("[trip] plans %d\n", code); return; }
-  gRouteN = 1;   // config 구간은 남기고 서버 구간만 새로
+  gRouteN = gRouteOwn;   // config 구간은 남기고 서버 구간만 새로
   int n = 0;
   for (JsonObject p : doc["plans"].as<JsonArray>()) {
     if (gRouteN >= MAX_ROUTES) break;
@@ -162,7 +203,7 @@ static void loadServerPlans() {
     gRouteN++;
   }
   if (gRouteCur >= gRouteN) gRouteCur = 0;
-  Serial.printf("[trip] %d routes (%d from server)\n", gRouteN, gRouteN - 1);
+  Serial.printf("[trip] %d routes (%d from server)\n", gRouteN, gRouteN - gRouteOwn);
 }
 
 // ---------------------------------------------------------------------
@@ -172,6 +213,7 @@ struct TripCar {
   char kind = 'T';      // T 전철 · B 버스
   String name, line, updn, key;
   int etaSec = -1;
+  int stops = 0;        // 0 보다 크면: 몇 분인지는 모르고 "몇 역(정거장) 전"만 안다. etaSec 는 한 역에 2분으로 어림한 값
 };
 
 static TripCar gCars[3];
@@ -273,8 +315,12 @@ static void tripFetch(int timeoutMs = 10000) {
     int away = row["away"].isNull() ? 99 : (int)(row["away"] | 99);
     if (away == -1) continue;
     int s = row["etaSec"].isNull() ? (away == 0 ? 0 : -1) : (int)(row["etaSec"] | -1);
+    // 전철은 "[4]번째 전역" 처럼 몇 역 전인지만 오는 때가 많다. 전에는 이런 차를 버려서 "지금 오는 차 없음"이 떴다
+    int stops = 0;
+    if (s < 0 && away > 0 && away < 99) { stops = away; s = away * 120; }
     if (s < 0) continue;
     TripCar c;
+    c.stops = stops;
     c.kind = String((const char *)(row["kind"] | "T")) == "B" ? 'B' : 'T';
     c.name = (const char *)(row["name"] | "");
     c.line = (const char *)(row["line"] | "");
@@ -379,7 +425,7 @@ static int gAutoRoute = -1;
 static unsigned long gLeaveCheckAt = 0;
 
 static int activeRoute() {
-  for (int i = 1; i < gRouteN; i++) if (routeActive(gRoutes[i])) return i;   // 서버 구간 먼저
+  for (int i = gRouteOwn; i < gRouteN; i++) if (routeActive(gRoutes[i])) return i;   // 서버 구간 먼저
   if (gRouteN > 0 && routeActive(gRoutes[0])) return 0;
   return -1;
 }

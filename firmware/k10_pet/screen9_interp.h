@@ -87,6 +87,28 @@ static void ipFail(const String &why) {
   gIpFailed = true;
 }
 
+// 보낼 소리를 조금씩 꺼내 주는 통. K10 의 보안 연결은 한 번에 16384바이트까지만 보내고, 더 큰 것을 통째로 주면
+// 나머지를 버리고 "실패"로 끝낸다(연결하는 동안 밀린 소리 1초 = 32000바이트 → 늘 "서버와 연결이 끊겼어요").
+// 통으로 주면 K10 이 1460바이트씩 나눠 끝까지 보낸다.
+class IpSound : public Stream {
+ public:
+  IpSound(const uint8_t *data, size_t size) : at(data), left(size) {}
+  int available() override { return (int)left; }
+  int peek() override { return left ? *at : -1; }
+  int read() override { if (!left) return -1; left--; return *at++; }
+  size_t readBytes(char *out, size_t n) override {
+    if (n > left) n = left;
+    memcpy(out, at, n);
+    at += n;
+    left -= n;
+    return n;
+  }
+  size_t write(uint8_t) override { return 0; }
+ private:
+  const uint8_t *at;
+  size_t left;
+};
+
 static bool ipTakePicture(HTTPClient &http) {
   WiFiClient *in = http.getStreamPtr();
   int got = 0;
@@ -121,7 +143,10 @@ static void ipTalk() {
     String to = gIpDir == 0 ? "ko" : IP_LANGS[gIpLang].code;
     homeBegin(http, safe, "/live?to=" + to + "&have=" + ver + (fresh ? "&new=1" : ""), 8000);
     http.addHeader("Content-Type", "application/octet-stream");
-    int code = http.POST((uint8_t *)gIpSend, n * 2);
+    IpSound sound((const uint8_t *)gIpSend, n * 2);
+    int code = http.sendRequest("POST", &sound, n * 2);
+    if (code != 200) Serial.printf("[interp] send %u -> %d, heap %uk (big %uk)\n", (unsigned)(n * 2), code,
+                                   (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024));
     if (code == 200) {
       miss = 0;
       bool same = turn == gIpTurn;                         // 그사이 방향을 바꿨으면 예전 자막은 버린다
@@ -136,7 +161,7 @@ static void ipTalk() {
       String why = deserializeJson(doc, body.c_str(), body.length()) ? "" : (const char *)(doc["error"] | "");
       ipFail(why.length() ? why : String(code));
     } else {                                               // 잠깐 끊긴 것은 다섯 번까지 봐준다
-      if (++miss >= 5) ipFail("lost");
+      if (++miss >= 5) ipFail("lost" + String(code));      // 번호도 같이 보여 준다
       safe.stop();
       delay(300 * miss);
     }
@@ -172,7 +197,7 @@ static void interpStop(const String &msg) {
 
 static void ipClear() { gIpHas = false; gIpReady = false; gIpShownReady = false; gIpHeardAt = millis(); }
 
-static const char *ipReason() {
+static String ipReason() {
   String w = gIpWhy;
   if (w == "no_key") return "서버에 구글 열쇠를 넣어 주세요";
   if (w == "key") return "구글 열쇠가 맞지 않아요";
@@ -181,7 +206,7 @@ static const char *ipReason() {
   if (w == "place") return "서버가 있는 나라에서는 구글 통역이 안 돼요";
   if (w == "wrong_token") return "암호(PET_TOKEN)가 달라요";
   if (w == "404" || w == "origin" || w == "403") return "재간이 집을 새 버전으로 올려 주세요";
-  if (w == "lost") return "서버와 연결이 끊겼어요";
+  if (w.startsWith("lost")) return String("서버와 연결이 끊겼어요 (") + w.substring(4) + ")";
   return "통역 서버가 대답하지 않아요";
 }
 
