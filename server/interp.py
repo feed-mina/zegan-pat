@@ -152,6 +152,12 @@ class Pen:
         found = {script_of(c) for c in text}
         self.base = "CJK" if "CJK" in found else ""        # 영어·숫자·문장 부호는 바탕 글꼴로
         self.rtl = any(s in found for s in RIGHT_TO_LEFT)
+        tall = found - {"", "CJK"} or re.search(r"[\u1ea0-\u1ef9]", text)      # 글자 위아래에 표시가 붙는 말은 줄 사이를 넓힌다
+        self.step = round(size * (1.5 if tall else 1.28))
+
+    def rise(self, row: str) -> int:
+        """기준선 위로 가장 높이 올라가는 점 수"""
+        return max([-f.getbbox(t, anchor="ls")[1] for t, f in self.parts(row)] + [0])
 
     def parts(self, row: str) -> list:
         out: list = []
@@ -204,27 +210,30 @@ def wrap(text: str, pen: Pen, width: int) -> list[str]:
     return rows + ([cur] if cur else [])
 
 
-def panel(img, text: str, y: int, height: int, sizes: tuple, bold: bool) -> None:
-    from PIL import ImageDraw
+def panel(text: str, height: int, sizes: tuple, bold: bool):
+    from PIL import Image, ImageDraw
 
+    img = Image.new("L", (W, height))              # 칸마다 따로 그려서 옆 칸으로 넘어가지 않게 한다
     if not text:
-        return
+        return img
     for size in sizes:
-        pen, step = Pen(text, size, bold), round(size * 1.28)
-        rows, room = wrap(text, pen, W - SIDE * 2), height // step
+        pen = Pen(text, size, bold)
+        rows, room = wrap(text, pen, W - SIDE * 2), height // pen.step
         if len(rows) <= room:
             break
-    draw = ImageDraw.Draw(img)
-    for i, row in enumerate(rows[-room:]):         # 그래도 넘치면 뒷부분만
-        pen.draw(draw, row, y + i * step + size)
+    rows, draw = rows[-room:], ImageDraw.Draw(img)  # 그래도 넘치면 뒷부분만
+    top = max(size, pen.rise(rows[0]))
+    for i, row in enumerate(rows):
+        pen.draw(draw, row, top + i * pen.step)
+    return img
 
 
 def picture(src: str, dst: str) -> bytes:
     from PIL import Image
 
     img = Image.new("L", (W, TOP + BOTTOM))
-    panel(img, src, 0, TOP, (20, 16), False)
-    panel(img, dst, TOP, BOTTOM, (24, 20, 16), True)
+    img.paste(panel(src, TOP, (20, 16), False), (0, 0))
+    img.paste(panel(dst, BOTTOM, (24, 20, 16), True), (0, TOP))
     p = img.point([v * 3 // 255 if v % 85 < 43 else v * 3 // 255 + 1 for v in range(256)]).tobytes()
     return bytes(a << 6 | b << 4 | c << 2 | d for a, b, c, d in zip(p[::4], p[1::4], p[2::4], p[3::4]))
 

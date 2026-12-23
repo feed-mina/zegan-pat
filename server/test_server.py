@@ -281,6 +281,13 @@ class Test(unittest.TestCase):
                         self.assertFalse(f.getmask(ch).getbbox() == box and bytes(f.getmask(ch)) == bytes(f.getmask("\uffff")), (text, ch))
             self.assertLessEqual(max(pen.width(r) for r in interp.wrap(text * 6, pen, 224)), 224 + 24)
 
+    def test_marks(self):
+        for text in ("ที่นี่ ผู้ใหญ่", "Ấy Ổn Ễ", "أإآ", "हिन्दी"):                                   # 글자 위에 붙는 표시가 잘리지 않는다
+            pen = interp.Pen(text, 24, True)
+            img = interp.panel(text, 124, (24,), True)
+            self.assertGreaterEqual(img.getbbox()[1], 0)
+            self.assertGreaterEqual(img.getbbox()[3] - img.getbbox()[1], pen.rise(interp.wrap(text, pen, 224)[0]) - 1)
+
     def test_picture(self):
         self.assertEqual(set(interp.picture("", "")), {0})
         long = "This is a very long sentence that keeps going " * 8
