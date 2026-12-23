@@ -25,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -51,6 +52,7 @@ CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-haiku-5-5")
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "base")
 TTS_VOICE = os.environ.get("TTS_VOICE", "ko-KR-SunHiNeural")
 MAX_TURNS = int(os.environ.get("MAX_TURNS", "20"))   # 이만큼 주고받으면 대화를 새로 시작한다
+QUIET_LEVEL = float(os.environ.get("QUIET_LEVEL", "0.0008"))   # 녹음이 이보다 작으면(1 = 가장 큰 소리) "소리가 안 들렸다"로 본다
 MAX_UPLOAD = 2 * 1024 * 1024                          # K10 녹음 5초는 이보다 훨씬 작다
 
 SYSTEM_PROMPT = (
@@ -90,9 +92,70 @@ def claude():
     return _client
 
 
+class TooQuiet(Exception):
+    """녹음은 왔는데 소리가 거의 없다"""
+
+
+def load_wav(wav_path: str):
+    """K10 녹음(16000Hz, 2채널, 16비트)을 받아쓰기에 넣을 숫자로 바꾼다. 작게 녹음된 말은 키운다.
+
+    파일을 받아쓰기 부품에 그대로 넘기지 않는다. 그 부품이 파일을 여는 데 쓰는 av 가 19판부터 모양이 바뀌어,
+    무슨 말을 해도 오류가 났다(2026-12-23 "잘 못 들었어요"만 되풀이하던 까닭).
+    """
+    import numpy as np
+
+    with wave.open(wav_path, "rb") as w:
+        channels, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+        raw = w.readframes(w.getnframes())
+    if width != 2 or channels < 1 or rate < 8000:
+        raise ValueError(f"모르는 녹음 모양: {rate}Hz {channels}채널 {width * 8}비트")
+    raw = raw[: len(raw) // (2 * channels) * 2 * channels]
+    sound = np.frombuffer(raw, dtype="<i2").reshape(-1, channels).astype(np.float32) / 32768
+    if len(sound) < rate // 5:
+        raise TooQuiet("0.2초도 안 되는 녹음")
+    sound = sound - sound.mean(axis=0)                                  # 마이크가 한쪽으로 치우쳐 있는 만큼 뺀다
+    one = sound[:, int(np.argmax((sound ** 2).mean(axis=0)))]           # 두 마이크 가운데 더 크게 들린 쪽
+    if rate != 16000:
+        one = np.interp(np.arange(0, len(one) / rate, 1 / 16000), np.arange(len(one)) / rate, one).astype(np.float32)
+    loud = float(np.percentile(np.abs(one), 99.5))                      # "딱" 소리 하나에 속지 않게 가장 큰 값은 안 쓴다
+    log(f"녹음 {len(one) / 16000:.1f}초, 크기 {loud * 100:.2f}%")       # 말 내용은 적지 않는다
+    if loud < QUIET_LEVEL:
+        raise TooQuiet(f"크기 {loud * 100:.2f}%")
+    return np.clip(one * min(0.5 / loud, 400.0), -1, 1).astype(np.float32)
+
+
 def transcribe(wav_path: str) -> str:
-    segments, _info = whisper().transcribe(wav_path, language="ko", beam_size=1, vad_filter=True)
-    return "".join(s.text for s in segments).strip()
+    sound = load_wav(wav_path)
+    for only_voice in (True, False):       # 사람 말만 골라 듣고, 고른 것이 없으면 통째로 한 번 더 듣는다
+        segments, _info = whisper().transcribe(sound, language="ko", beam_size=1, vad_filter=only_voice)
+        text = "".join(s.text for s in segments if only_voice or (s.no_speech_prob < 0.5 and s.avg_logprob > -1.0)).strip()
+        if text:
+            return text
+    return ""
+
+
+def check_hearing() -> str:
+    """한마디를 만들어 K10 녹음과 같은 모양으로 받아써 본다. 들은 말을 돌려준다."""
+    with tempfile.TemporaryDirectory() as tmp:
+        q = os.path.join(tmp, "q.wav")
+        speak_to_wav("안녕하세요. 오늘 날씨가 어때요?", q)
+        heard = transcribe(q)
+    if not heard:
+        raise RuntimeError("아무 말도 받아쓰지 못했습니다")
+    return heard
+
+
+def listen(wav_path: str) -> tuple[str, str]:
+    """(들은 말, 못 들었을 때 할 말). 왜 못 들었는지에 따라 다르게 말해서, 화면만 보고도 까닭을 알 수 있게 한다."""
+    try:
+        heard = transcribe(wav_path)
+    except TooQuiet as e:
+        log(f"소리가 너무 작음: {e}")
+        return "", "소리가 거의 안 들렸어요. 가까이서 다시 말해 주세요."
+    except Exception as e:  # 받아쓰기가 고장 나도 펫이 말은 하게 한다
+        log(f"받아쓰기 고장: {type(e).__name__}: {e}")
+        return "", "받아쓰기가 고장 났어요. 서버를 봐 주세요."
+    return heard, "말을 못 알아들었어요. 천천히 다시 말해 주세요."
 
 
 def ask_claude(text: str) -> str:
@@ -267,12 +330,8 @@ class Handler(BaseHTTPRequestHandler):
             out_wav = os.path.join(tmpdir, "out.wav")
             Path(in_wav).write_bytes(audio)
             started = time.time()
-            try:
-                heard = transcribe(in_wav)
-            except Exception as e:  # 받아쓰기 실패해도 펫이 말은 하게 한다
-                log(f"받아쓰기 실패: {e}")
-                heard = ""
-            answer = ask_claude(heard) if heard else "잘 못 들었어요. 다시 말해 주세요."
+            heard, sorry = listen(in_wav)
+            answer = ask_claude(heard) if heard else sorry
             log(f"들은 말: {heard!r} → 대답: {answer!r}")
             try:
                 speak_to_wav(answer, out_wav)

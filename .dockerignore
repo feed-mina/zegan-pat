@@ -1,0 +1,4 @@
+*
+!server
+!pi5/talk_server.py
+server/.env

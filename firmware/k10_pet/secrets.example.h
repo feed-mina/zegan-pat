@@ -10,10 +10,16 @@
 #define WIFI_SSID     "와이파이-이름"
 #define WIFI_PASS     "와이파이-비밀번호"
 
+// 두 번째 와이파이 (밖에서 쓸 휴대폰 핫스팟 등). 첫째가 안 잡히면 저절로 이것을 찾는다. 없으면 빈칸 "" 그대로.
+// 휴대폰 핫스팟은 주파수를 2.4GHz 로 맞춰 둔다.
+#define WIFI_SSID2    ""
+#define WIFI_PASS2    ""
+
 // Zegan 서버에 LIVE_PASSCODE 를 정해 두었다면 같은 값. 정하지 않았으면 빈칸 "" 그대로.
 #define ZEGAN_PASS    ""
 
-// 라즈베리파이5 대화 서버 주소와 암호 (pi5/.env 의 PET_TOKEN 과 같은 값)
-// 주소 예: "http://192.168.0.23:8080"  (파이에서 hostname -I 로 확인)
+// 대화·사진첩 서버 주소와 암호. 서버를 올리면 이 두 줄을 화면에 보여 준다.
+//   재간이 집 (server/install.sh):  "https://jaegan.내서버주소"  · 헤르메스와 대화 + 사진첩
+//   라즈베리파이5 (pi5/setup.sh):   "http://192.168.0.23:8080"  · 클로드와 대화만
 #define PI_URL        "http://라즈베리파이-주소:8080"
 #define PET_TOKEN     "pi5-env-와-같은-암호"
