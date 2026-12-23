@@ -60,6 +60,19 @@ static Room roomFrom(float t, float h) {
   return ROOM_OK;
 }
 
+// 온도 센서가 뜨거워지는 칩과 같은 판에 있어서 방보다 높게 나온다 (다른 K10 사용자: 5분 뒤 온도 +5도, 습도 -15%).
+// 그래서 TEMP_FIX_C 만큼 뺀다. 막 켰을 때는 아직 안 뜨거우니 조금씩 늘려서 뺀다 (2분에 63%, 6분에 95%).
+// 습도도 고친다: 물기는 그대로인데 센서 둘레만 더우면 습도가 낮게 나온다. 온도에 따른 공기의 물 담는 양(마그누스 식)으로 되돌린다.
+#ifndef TEMP_FIX_C
+#define TEMP_FIX_C 5.0   // 예전 config.h 를 그대로 쓸 때
+#endif
+static void roomFix(float &t, float &h, unsigned long upMs) {
+  float room = t - (float)(TEMP_FIX_C) * (1.0f - expf(-(float)upMs / 120000.0f));
+  h *= expf(17.62f * t / (243.12f + t) - 17.62f * room / (243.12f + room));
+  h = h < 0 ? 0 : h > 100 ? 100 : h;
+  t = room;
+}
+
 // 5초마다 한 번 읽는다
 static void roomRead() {
   unsigned long now = millis();
@@ -67,6 +80,8 @@ static void roomRead() {
   gRoomReadAt = now;
   float t = aht20.getData(AHT20::eAHT20TempC);
   float h = aht20.getData(AHT20::eAHT20HumiRH);
+  float rawT = t, rawH = h;
+  roomFix(t, h, now);
   if (isnan(gTemp) || fabs(t - gTemp) >= 0.1 || fabs(h - gHum) >= 1.0) gRoomVersion++;
   gTemp = t;
   gHum = h;
@@ -74,7 +89,7 @@ static void roomRead() {
   if (r != gRoom) {
     gRoom = r;
     gPetVersion++;
-    Serial.printf("[room] %.1fC %.0f%% -> %d\n", t, h, (int)r);
+    Serial.printf("[room] %.1fC %.0f%% (sensor %.1fC %.0f%%) -> %d\n", t, h, rawT, rawH, (int)r);
   }
 }
 
