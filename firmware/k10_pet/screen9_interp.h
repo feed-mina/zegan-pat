@@ -205,7 +205,12 @@ static String ipReason() {
   if (w == "no_free") return "이 구글 열쇠는 무료로 쓸 수 없어요";
   if (w == "place") return "서버가 있는 나라에서는 구글 통역이 안 돼요";
   if (w == "wrong_token") return "암호(PET_TOKEN)가 달라요";
-  if (w == "404" || w == "origin" || w == "403") return "재간이 집을 새 버전으로 올려 주세요";
+  if (w == "404") {   // 우리 서버가 아니라 문지기(Traefik)가 "그런 집 없음"이라고 한 것: 주소를 잘못 적었다
+    String host = PI_URL;
+    host.replace("https://", "");
+    return String("서버 주소가 틀려요. secrets.h 확인: ") + host;
+  }
+  if (w == "origin" || w == "403") return "재간이 집을 새 버전으로 올려 주세요";
   if (w.startsWith("lost")) return String("서버와 연결이 끊겼어요 (") + w.substring(4) + ")";
   return "통역 서버가 대답하지 않아요";
 }

@@ -154,9 +154,9 @@ static bool talkTakeReply(HTTPClient &http) {
 }
 
 static void talkFailCode(int code) {
-  gTalkShowUrl = code < 0;
+  gTalkShowUrl = code < 0 || code == 404;
   talkFail(code == 401 ? String(T("암호(PET_TOKEN)가 달라요", "WRONG TOKEN")) : code == 429 ? String(T("아직 앞의 말을 생각하고 있어요", "STILL BUSY"))
-           : code < 0 ? String(T("서버를 못 찾았어요", "SERVER NOT FOUND")) : String(T("서버 오류 ", "SERVER ERROR ")) + String(code));
+           : gTalkShowUrl ? String(T("서버를 못 찾았어요. 주소가 맞나요?", "SERVER NOT FOUND")) : String(T("서버 오류 ", "SERVER ERROR ")) + String(code));
 }
 
 // A = 누르고 말하기

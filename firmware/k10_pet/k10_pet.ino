@@ -390,7 +390,10 @@ void loop() {
       case SCR_RECORDER: recorderActionA(); break;
       case SCR_TALK:     talkActionA(); break;
       case SCR_INTERP:   interpActionA(); break;
-      case SCR_LYRICS:   lyricsActionA(); break;
+      case SCR_LYRICS:
+        if (gCanSwitch && lyricsAtEnd()) { musicLeftByButton(); nextScreen(); }   // 가사 마지막 쪽에서 A = 다음 화면
+        else lyricsActionA();
+        break;
       case SCR_SOUND:    soundActionA(); break;
       case SCR_CAMERA:   cameraActionA(); break;
     }

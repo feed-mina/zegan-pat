@@ -134,8 +134,11 @@ static int lyricsIdx() {
 
 static int lyricsPages() { return gLyrN <= 0 ? 1 : (gLyrN + LYR_PAGE_ROWS - 1) / LYR_PAGE_ROWS; }
 
-// 넘겨 보기 중인가 (이때는 B 짧게 = 위로)
-static bool lyricsWantsB() { return gLyrRec == LR_IDLE && gLyrKind == LYK_PLAIN; }
+// 넘겨 보기: A = 아래, B = 위. 끝에 닿으면 다음 화면으로 넘어간다 (마지막 쪽에서 A, 첫 쪽에서 B)
+//   (2026-12-23: 전에는 끝에서 눌러도 그대로라 가사 화면에 갇혔다)
+static bool lyricsReading() { return gLyrRec == LR_IDLE && gLyrKind == LYK_PLAIN; }
+static bool lyricsWantsB() { return lyricsReading() && gLyrPage > 0; }
+static bool lyricsAtEnd() { return lyricsReading() && gLyrPage >= lyricsPages() - 1; }
 // 듣는 중·찾는 중인가 (이때는 화면을 옮기지 않는다)
 static bool lyricsBusy() { return gLyrRec == LR_LISTEN || gLyrRec == LR_THINK; }
 
@@ -179,7 +182,10 @@ static void lyricsDrawSong() {
   if (gLyrPage >= pages) gLyrPage = pages - 1;
   int from = gLyrPage * LYR_PAGE_ROWS;
   for (int i = 0; i < LYR_PAGE_ROWS && from + i < gLyrN; i++) textCenter(gLyr[from + i].s, 34 + i * 22, C_WHITE, 16);
-  textCenter(String(T("A 아래 · B 위 · ", "A DOWN · B UP · ")) + String(gLyrPage + 1) + "/" + String(pages), 268, C_GREY, 16);
+  String key = gLyrPage >= pages - 1 ? T("A 다음 화면 · ", "A NEXT · ") : T("A 아래 · ", "A DOWN · ");
+  key += gLyrPage == 0 ? T("B 다음 화면 · ", "B NEXT · ") : T("B 위 · ", "B UP · ");
+  if (pages == 1) key = T("B: 다음 화면 · ", "B: NEXT · ");
+  textCenter(key + String(gLyrPage + 1) + "/" + String(pages), 268, C_GREY, 16);
 }
 
 // 노래가 없을 때: 유튜브 뮤직과 이어졌는지. −1 = 와이파이 없음 · 0 = 묻는 중 · 200 = 서버까지는 됨(폰에서 온 노래가 없음) · 나머지 = 오류
