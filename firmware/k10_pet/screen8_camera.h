@@ -102,6 +102,25 @@ static void shotShowSaving() {
   showCanvas();
 }
 
+// 방금 찍은 사진을 재간이 집(server/)의 사진첩에 올린다. 올렸으면 true. 못 올려도 사진은 카드에 남아 있다.
+#ifndef PHOTO_UPLOAD
+#define PHOTO_UPLOAD 1
+#endif
+static bool shotUpload(const char *sdPath) {
+  if (!gWifiOk) return false;
+  gShotSaving = true;
+  fillRect(0, SCR_H - 76, SCR_W, 76, C_BG);
+  textCenter(T("사진첩에 올리는 중...", "UPLOADING..."), SCR_H - 56, C_YEL, 16);
+  showCanvas();
+  netWaitAsk();
+  WiFiClientSecure safe;
+  HTTPClient http;
+  int code = homeSendFile(http, safe, "/photo", sdPath, "image/bmp");
+  http.end();
+  Serial.printf("[shot] upload %d\n", code);
+  return code == 200;
+}
+
 static bool shotBlockedByRec() {
   if (!recBusy()) return false;
   shotSay(T("녹음 중이라 못 찍어요", "RECORDING - CAN'T SHOOT"), C_AMBER);
@@ -119,8 +138,13 @@ static void shotSingle() {
     gShotSingleCount = n;
     beep(1568);   // 한 장 찍을 때만 "삑" (연속 찍기는 조용히)
     char name[24];
-    snprintf(name, sizeof(name), "photos/%04d.bmp", n);
-    shotSay(String(T("저장했어요 ", "SAVED ")) + name, C_GREEN);
+    snprintf(name, sizeof(name), "/photos/%04d.bmp", n);
+    if (PHOTO_UPLOAD && homeSet()) {
+      bool up = shotUpload(name);
+      shotSay(up ? T("사진첩에 올렸어요!", "IN THE ALBUM!") : T("카드에만 저장했어요", "SAVED ON CARD ONLY"), up ? C_GREEN : C_AMBER);
+    } else {
+      shotSay(String(T("저장했어요 ", "SAVED ")) + (name + 1), C_GREEN);
+    }
   } else {
     shotSay(T("저장하지 못했어요", "SAVE FAILED"), C_AMBER);
   }

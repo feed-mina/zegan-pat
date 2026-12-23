@@ -147,7 +147,7 @@ static void arrivalDraw() {
 static bool gArrPaused = false;   // 녹음 중이라 받기를 쉬는 중인가 (안내 글을 한 번만 다시 그리려고)
 
 static bool arrivalTick() {
-  bool stale = gTripAt == 0 || gTripRoute != gRouteCur || millis() - gTripAt >= (unsigned long)ARRIVAL_REFRESH_MIN * 60000UL;
+  bool stale = gTripAt == 0 || (gTripNoWifi && gWifiOk) || gTripRoute != gRouteCur || millis() - gTripAt >= (unsigned long)ARRIVAL_REFRESH_MIN * 60000UL;
   // 녹음 중이면 새로 받지 않는다. 받아 둔 정보가 있으면 그대로 보여 주고, 없으면 "녹음이 끝나면 받아요"
   if (netPaused()) {
     if (!gArrPaused) { gArrPaused = true; return true; }

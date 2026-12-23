@@ -16,23 +16,50 @@ static void wifiPrepare() {
   WiFi.setAutoReconnect(true);
 }
 
+// 기억하는 와이파이 (secrets.h). 집을 먼저 찾고, 안 붙으면 둘째(핫스팟)를 찾는다. 붙을 때까지 번갈아 간다.
+#ifndef WIFI_SSID2
+#define WIFI_SSID2 ""
+#endif
+#ifndef WIFI_PASS2
+#define WIFI_PASS2 ""
+#endif
+static const unsigned long WIFI_TRY_MS = 12000;   // 하나를 이만큼 기다려 보고 다음 것으로 넘어간다
+static int gWifiPick = 0;                          // 지금 찾는 것: 0 = 첫째 · 1 = 둘째
+static unsigned long gWifiTryAt = 0;               // 찾기 시작한 때
+
+static bool wifiHasSecond() { return strlen(WIFI_SSID2) > 0; }
+
+static void wifiTry(int pick) {
+  gWifiPick = pick;
+  gWifiTryAt = millis();
+  WiFi.begin(pick ? WIFI_SSID2 : WIFI_SSID, pick ? WIFI_PASS2 : WIFI_PASS);
+  Serial.printf("[wifi] trying %d\n", pick + 1);
+}
+
+// 찾는 중인 것이 WIFI_TRY_MS 안에 안 붙었으면 다음 것으로 바꾼다 (하나뿐이면 같은 것을 다시)
+static void wifiNextIfLate() {
+  if (millis() - gWifiTryAt < WIFI_TRY_MS) return;
+  WiFi.disconnect();
+  wifiTry(wifiHasSecond() ? 1 - gWifiPick : 0);
+}
+
 // 와이파이 연결을 "시작만" 한다. 기다리지 않는다 (2026-12-20: 켤 때 재간이 화면이 바로 나오게).
 // 붙었는지는 본 프로그램이 돌 때마다 wifiTick 이 본다.
 static void wifiStart() {
   if (WiFi.status() == WL_CONNECTED) { gWifiOk = true; return; }
   wifiPrepare();
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  Serial.println("[wifi] connecting in background");
+  wifiTry(0);
 }
 
-// 와이파이에 붙을 때까지 기다린다 (길어야 15초). 버튼을 눌러 서버에 물어야 하는데 아직 안 붙었을 때만 쓴다.
-// 15초 안에 못 붙으면 포기하고 펫은 계속 돈다.
+// 와이파이에 붙을 때까지 기다린다. 버튼을 눌러 서버에 물어야 하는데 아직 안 붙었을 때만 쓴다.
+// 기억하는 것을 한 번씩 찾아보고(하나면 12초, 둘이면 24초) 안 붙으면 포기한다. 펫은 계속 돈다.
 static bool wifiConnect() {
   if (WiFi.status() == WL_CONNECTED) { gWifiOk = true; return true; }
   wifiPrepare();
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  unsigned long start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 15000) delay(300);
+  WiFi.disconnect();
+  wifiTry(gWifiPick);
+  unsigned long start = millis(), wait = WIFI_TRY_MS * (wifiHasSecond() ? 2 : 1);
+  while (WiFi.status() != WL_CONNECTED && millis() - start < wait) { wifiNextIfLate(); delay(300); }
   gWifiOk = (WiFi.status() == WL_CONNECTED);
   Serial.println(gWifiOk ? "[wifi] connected" : "[wifi] failed");
   return gWifiOk;
@@ -45,22 +72,18 @@ static void timeSync() {
   gTimeAsked = true;
 }
 
-// 본 프로그램이 돌 때마다 부른다. 와이파이가 붙은 순간 시각을 맞추고, 끊겼으면 30초마다 다시 붙어 본다.
+// 본 프로그램이 돌 때마다 부른다. 와이파이가 붙은 순간 시각을 맞추고, 끊겼으면 기억하는 것을 번갈아 다시 찾는다.
 // 켤 때 와이파이가 없었다가 나중에 붙어도 시각이 맞춰진다 (전에는 켤 때 못 붙으면 시계·알람이 끝까지 안 됐다).
 static void wifiTick() {
-  static unsigned long lastTry = 0;
-  bool up = WiFi.status() == WL_CONNECTED;
-  if (up) {
-    if (!gWifiOk) Serial.printf("[wifi] connected at %lums\n", millis());
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!gWifiOk) Serial.printf("[wifi] connected to %d at %lums\n", gWifiPick + 1, millis());
     gWifiOk = true;
+    gWifiTryAt = millis();   // 끊긴 뒤에도 쓰던 것이 저절로 다시 붙을 시간을 먼저 준다
     if (!gTimeAsked) timeSync();
     return;
   }
   gWifiOk = false;
-  if (millis() - lastTry > 30000) {
-    lastTry = millis();
-    WiFi.reconnect();
-  }
+  wifiNextIfLate();
 }
 
 // 역 이름 같은 한글을 주소에 넣을 수 있는 글자(%EA%B0%95...)로 바꾼다.

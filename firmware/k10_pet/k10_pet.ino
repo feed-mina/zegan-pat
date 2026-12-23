@@ -56,6 +56,7 @@ static volatile bool gSwallowA = false, gSwallowB = false;   // 함께 누르기
 #include "screen3_arrival.h"
 #include "screen4_recorder.h"
 #include "screen5_talk.h"
+#include "screen9_interp.h"   // 실시간 통역 자막 (B 넘기기에서는 대화 바로 뒤)
 #include "screen6_lyrics.h"
 #include "screen7_sound.h"
 #include "screen8_camera.h"   // 카메라 사진 (B 넘기기 맨 끝)
@@ -81,6 +82,7 @@ static void decideScreens() {
   if (BUILD_STEP >= 4) gEnabled[SCR_ARRIVAL] = true;
   if (BUILD_STEP >= 5 && HAS_SD_CARD) gEnabled[SCR_RECORDER] = true;   // 카드가 없으면 건너뜀
   if (BUILD_STEP >= 6) gEnabled[SCR_TALK] = true;
+  if (BUILD_STEP >= 6 && USE_INTERP && FB_USED) gEnabled[SCR_INTERP] = true;   // 자막은 그림이라 KOREAN_TEXT 1, FAST_DRAW 1 일 때만
   if (BUILD_STEP >= 7) gEnabled[SCR_LYRICS] = true;
   if (BUILD_STEP >= 5 && shotEnabled()) gEnabled[SCR_CAMERA] = true;   // 카메라 사진 화면: 카드가 있을 때, 맨 끝
   gCur = SCR_FACE;
@@ -88,6 +90,7 @@ static void decideScreens() {
 
 static void enterScreen(int id) {
   if (gCur == SCR_CAMERA && id != SCR_CAMERA) cameraLeave();   // 연속 찍기를 멈춘다
+  if (id != SCR_INTERP) interpLeave();                          // 통역을 끝내고 마이크를 놓는다
   gCur = id;
   gLastButtonAt = millis();
   led(0x000000);
@@ -204,6 +207,7 @@ static void drawCurrent() {
     case SCR_ARRIVAL:  arrivalDraw(); break;
     case SCR_RECORDER: recorderDraw(); break;
     case SCR_TALK:     talkDraw(); break;
+    case SCR_INTERP:   interpDraw(); break;
     case SCR_LYRICS:   lyricsDraw(); break;
     case SCR_SOUND:    soundDraw(); break;
     case SCR_CAMERA:   cameraDraw(); break;
@@ -372,6 +376,7 @@ void loop() {
     if (gCur == SCR_FACE) { faceHoldA(); gLastButtonAt = millis(); }
     else if (gCur == SCR_LYRICS && very) { lyricsActionHoldA(); gDirty = true; gLastButtonAt = millis(); }
     else if (gCur == SCR_CAMERA) { cameraHoldA(); gDirty = true; gLastButtonAt = millis(); }   // 카메라 화면: 연속 찍기 시작·멈춤
+    else if (gCur == SCR_INTERP) { interpHoldA(); gDirty = true; gLastButtonAt = millis(); }   // 통역 화면: 상대 말 바꾸기
     else gPressA = true;
   }
   if (gPressA) {
@@ -382,6 +387,7 @@ void loop() {
       case SCR_ARRIVAL:  arrivalActionA(); break;
       case SCR_RECORDER: recorderActionA(); break;
       case SCR_TALK:     talkActionA(); break;
+      case SCR_INTERP:   interpActionA(); break;
       case SCR_LYRICS:   lyricsActionA(); break;
       case SCR_SOUND:    soundActionA(); break;
       case SCR_CAMERA:   cameraActionA(); break;
@@ -392,8 +398,8 @@ void loop() {
   // 버튼을 눌러서 쓰는 화면(녹음·대화·소리·카메라)에서 HOME_AFTER_SEC 초 동안 버튼이 없으면 표정 화면으로 돌아간다.
   // 켜 두고 보는 화면(시계·도착·가사)은 그대로 머문다. 알람 화면은 따로 5분 규칙이 있다.
   // 대화 화면이 듣고·생각하고·말하는 중이면 끝날 때까지 기다린다.
-  if (HOME_AFTER_SEC > 0 && gCanSwitch && gEnabled[SCR_FACE] && (gCur == SCR_RECORDER || gCur == SCR_TALK || gCur == SCR_SOUND || gCur == SCR_CAMERA)) {
-    bool busy = (gCur == SCR_TALK && gTalk != TALK_IDLE && gTalk != TALK_ERROR) || (gCur == SCR_RECORDER && recBusy()) || (gCur == SCR_CAMERA && shotBusy());
+  if (HOME_AFTER_SEC > 0 && gCanSwitch && gEnabled[SCR_FACE] && (gCur == SCR_RECORDER || gCur == SCR_TALK || gCur == SCR_INTERP || gCur == SCR_SOUND || gCur == SCR_CAMERA)) {
+    bool busy = (gCur == SCR_TALK && gTalk != TALK_IDLE && gTalk != TALK_ERROR) || (gCur == SCR_INTERP && interpBusy()) || (gCur == SCR_RECORDER && recBusy()) || (gCur == SCR_CAMERA && shotBusy());
     if (busy) gLastButtonAt = millis();
     else if (millis() - gLastButtonAt >= (unsigned long)HOME_AFTER_SEC * 1000UL) enterScreen(SCR_FACE);
   }
@@ -431,6 +437,7 @@ void loop() {
     case SCR_ARRIVAL:  changed = arrivalTick(); break;
     case SCR_RECORDER: changed = recorderTick(); break;
     case SCR_TALK:     changed = talkTick(); break;
+    case SCR_INTERP:   changed = interpTick(); break;
     case SCR_LYRICS:   changed = lyricsTick(); break;
     case SCR_SOUND:    changed = soundTick(); break;
     case SCR_CAMERA:   changed = cameraTick(); break;
