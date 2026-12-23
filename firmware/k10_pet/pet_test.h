@@ -66,7 +66,7 @@ static void testShow(int i) {
   gTestIdx = ((i % TEST_COUNT) + TEST_COUNT) % TEST_COUNT;
   const TestScreen &t = TESTS[gTestIdx];
   led(0x000000);
-  k10.canvas->canvasClear();
+  clearScreen();
   gFakeClockMin = 21 * 60 + 36;
   switch (t.kind) {
     case TK_FACE: {
@@ -99,7 +99,7 @@ static void testShow(int i) {
   int w = textWidth(tag, 16) + 12;
   roundRect(SCR_W - w - 2, SCR_H - 17, w, 17, 8, 0x4F46E5);
   text(tag, SCR_W - w + 4, SCR_H - 17, C_WHITE, 16);
-  k10.canvas->updateCanvas();
+  showCanvas();
   Serial.printf("[TEST %d/%d] %s · 실제: %s · 확인: %s\n", gTestIdx + 1, TEST_COUNT, t.name, t.when, t.check);
 }
 
@@ -108,7 +108,7 @@ static void testReact() {
   const TestScreen &t = TESTS[gTestIdx];
   uint32_t c = t.kind == TK_ARRIVE ? C_ORANGE : t.kind == TK_ALARM ? C_YEL : t.hearts ? C_RED : C_AMBER;
   led(c);
-  if (t.kind == TK_SOUND) { soundActionA(); soundDraw(); k10.canvas->updateCanvas(); }
+  if (t.kind == TK_SOUND) { soundActionA(); soundDraw(); showCanvas(); }
   else if (t.kind == TK_ALARM) { alarmBeep(1047); alarmBeep(1319); }
   else if (!t.night) beep(t.kind == TK_ARRIVE ? 1568 : 1175);
   delay(400);

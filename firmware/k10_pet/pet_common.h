@@ -61,6 +61,97 @@ static const uint32_t C_BUS    = 0x3DAA5C;   // 노선 배지
 #define T(ko, en) (en)
 #endif
 
+// ---------------------------------------------------------------------
+// 밑그림: 화면과 똑같은 크기의 그림을 메모리(PSRAM)에 먼저 다 그리고, showCanvas() 때 한 번에 내보낸다 (2026-12-23).
+//   왜: K10 그리기 함수는 점 하나를 찍을 때도 작은 원을 그려서 느리고(한글 한 줄 = 원 수백 개),
+//       카메라 영상이 켜져 있으면 다른 일꾼(cameDisPlayTask)이 그리는 도중의 그림판까지 화면에 내보낸다.
+//       그래서 재간이가 조각조각 나타났다.
+//   기본 글꼴(KOREAN_TEXT 0)은 K10 함수로만 그릴 수 있어서 예전 방식으로 그린다.
+// ---------------------------------------------------------------------
+#ifndef FAST_DRAW
+#define FAST_DRAW 1
+#endif
+#define FB_USED (FAST_DRAW && KOREAN_TEXT)
+#if FB_USED
+static lv_color_t *gFb = nullptr;
+static int gFbTop = SCR_H, gFbBottom = 0;   // 아직 안 내보낸 줄 (위 ~ 아래)
+static bool gFbHole = false;                // 카메라 화면: 가운데를 비워 두고 위·아래 띠만 내보낸다
+static const int CAM_TOP_H = 30, CAM_BOTTOM_H = 76;
+
+static bool fbOn() { return gFb != nullptr; }
+static void fbBegin() {
+  if (!gFb) gFb = (lv_color_t *)heap_caps_malloc(SCR_W * SCR_H * sizeof(lv_color_t), MALLOC_CAP_SPIRAM);
+  if (!gFb) Serial.println("[draw] no memory for one-shot drawing, using slow drawing");   // 메모리가 모자라면 예전 방식으로 그린다
+}
+static void fbTouch(int y0, int y1) {
+  if (y0 < gFbTop) gFbTop = y0 < 0 ? 0 : y0;
+  if (y1 > gFbBottom) gFbBottom = y1 > SCR_H ? SCR_H : y1;
+}
+static void fbRect(int x, int y, int w, int h, uint32_t color) {
+  int x1 = x + w, y1 = y + h;
+  if (x < 0) x = 0;
+  if (y < 0) y = 0;
+  if (x1 > SCR_W) x1 = SCR_W;
+  if (y1 > SCR_H) y1 = SCR_H;
+  if (x >= x1 || y >= y1) return;
+  lv_color_t c = lv_color_hex(color);
+  for (int j = y; j < y1; j++) {
+    lv_color_t *p = gFb + j * SCR_W + x;
+    for (int i = x; i < x1; i++) *p++ = c;
+  }
+  fbTouch(y, y1);
+}
+// 점 하나. cover = 0(안 칠함) ~ 1(꽉 칠함). 가장자리를 섞어서 매끈하게 보이게 한다
+static void fbBlend(int x, int y, lv_color_t c, float cover) {
+  if (x < 0 || y < 0 || x >= SCR_W || y >= SCR_H || cover <= 0) return;
+  lv_color_t *p = gFb + y * SCR_W + x;
+  *p = cover >= 1 ? c : lv_color_mix(c, *p, (uint8_t)(cover * 255));
+}
+// 두 점을 잇는 굵은 선. 두 점이 같으면 원이 된다. r = 굵기의 절반 (원이면 반지름)
+static void fbStroke(int x1, int y1, int x2, int y2, float r, uint32_t color) {
+  lv_color_t c = lv_color_hex(color);
+  int pad = (int)r + 1;
+  int left = min(x1, x2) - pad, right = max(x1, x2) + pad, top = min(y1, y2) - pad, bottom = max(y1, y2) + pad;
+  float dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy;
+  float in2 = r > 0.5f ? (r - 0.5f) * (r - 0.5f) : 0, out2 = (r + 0.5f) * (r + 0.5f);
+  for (int y = top; y <= bottom; y++) {
+    for (int x = left; x <= right; x++) {
+      float px = x - x1, py = y - y1;
+      if (len2 > 0) {
+        float t = (px * dx + py * dy) / len2;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        px -= t * dx;
+        py -= t * dy;
+      }
+      float d2 = px * px + py * py;
+      if (d2 >= out2) continue;
+      fbBlend(x, y, c, d2 <= in2 ? 1 : r + 0.5f - sqrtf(d2));
+    }
+  }
+  fbTouch(top, bottom + 1);
+}
+#else
+static bool fbOn() { return false; }
+static void fbBegin() {}
+#endif
+
+// 그린 것을 화면에 내보낸다. 화면 파일들은 updateCanvas() 대신 이것을 부른다.
+static void showCanvas() {
+#if FB_USED
+  if (fbOn()) {
+    if (gFbHole) {
+      k10.canvas->canvasDrawBitmap(0, 0, SCR_W, CAM_TOP_H, (const uint8_t *)gFb);
+      k10.canvas->canvasDrawBitmap(0, SCR_H - CAM_BOTTOM_H, SCR_W, CAM_BOTTOM_H, (const uint8_t *)(gFb + (SCR_H - CAM_BOTTOM_H) * SCR_W));
+    } else if (gFbBottom > gFbTop) {
+      k10.canvas->canvasDrawBitmap(0, gFbTop, SCR_W, gFbBottom - gFbTop, (const uint8_t *)(gFb + gFbTop * SCR_W));
+    }
+    gFbTop = SCR_H;
+    gFbBottom = 0;
+  }
+#endif
+  k10.canvas->updateCanvas();
+}
+
 #if KOREAN_TEXT
 // UTF-8 글자 하나를 읽고 다음 자리로 넘어간다
 static uint16_t utf8Next(const char *&p) {
@@ -110,6 +201,33 @@ static int koWidth(const String &s, int size) {
 static uint8_t gLineW = 10;   // 지금 K10 에 걸려 있는 선 굵기 (line() 이 바꾼다)
 static void koDraw(const String &s, int x, int y, uint32_t color, int size) {
   const KoFont &f = size >= 24 ? KO_FONT24 : KO_FONT16;
+#if FB_USED
+  if (fbOn()) {
+    lv_color_t c = lv_color_hex(color);
+    fbTouch(y, y + f.h);
+    for (const char *p = s.c_str(); *p; ) {
+      uint16_t cp = utf8Next(p);
+      const KoFont *ff = &f;
+      int yy = y;
+      const KoGlyph *g = koFind(f, cp);
+      if (!g && size >= 24) { ff = &KO_FONT16; yy = y + (f.h - 16) / 2; g = koFind(KO_FONT16, cp); }
+      if (!g) {   // 글꼴에 없는 글자: 작은 네모 테두리
+        int bw = size / 2 - 2, bh = ff->h - 6;
+        fbRect(x + 1, y + 3, bw, 1, color); fbRect(x + 1, y + 2 + bh, bw, 1, color);
+        fbRect(x + 1, y + 3, 1, bh, color); fbRect(x + bw, y + 3, 1, bh, color);
+        x += size / 2;
+        continue;
+      }
+      int bpr = (g->w + 7) / 8;
+      const uint8_t *bits = ff->bits + g->off;
+      for (int r = 0; r < ff->h; r++)
+        for (int i = 0; i < g->w; i++)
+          if (bits[r * bpr + (i >> 3)] & (0x80 >> (i & 7))) fbBlend(x + i, yy + r, c, 1);
+      x += g->w;
+    }
+    return;
+  }
+#endif
   k10.canvas->canvasSetLineWidth(1);
   for (const char *p = s.c_str(); *p; ) {
     uint16_t cp = utf8Next(p);
@@ -183,15 +301,24 @@ static void textCenterAt(const String &s, int cx, int y, uint32_t color, int siz
 }
 
 static void fillRect(int x, int y, int w, int h, uint32_t c) {
+#if FB_USED
+  if (fbOn()) { fbRect(x, y, w, h, dim(c)); return; }
+#endif
   k10.canvas->canvasRectangle(x, y, w, h, dim(c), dim(c), true);
 }
 
 static void fillCircle(int x, int y, int r, uint32_t c) {
+#if FB_USED
+  if (fbOn()) { fbStroke(x, y, x, y, r, dim(c)); return; }
+#endif
   k10.canvas->canvasCircle(x, y, r, dim(c), dim(c), true);
 }
 
 // 선 긋기. w 는 굵기
 static void line(int x1, int y1, int x2, int y2, uint32_t c, int w = 4) {
+#if FB_USED
+  if (fbOn()) { fbStroke(x1, y1, x2, y2, w / 2.0f, dim(c)); return; }
+#endif
 #if KOREAN_TEXT
   gLineW = w;
 #endif
@@ -201,7 +328,7 @@ static void line(int x1, int y1, int x2, int y2, uint32_t c, int w = 4) {
 
 // 화면 전체 지우기
 static void clearScreen() {
-  k10.canvas->canvasClear();
+  if (!fbOn()) k10.canvas->canvasClear();   // 밑그림을 쓰면 그림판을 비우지 않는다 (비우는 순간이 번쩍임으로 보인다)
   fillRect(0, 0, SCR_W, SCR_H, C_BG);
 }
 

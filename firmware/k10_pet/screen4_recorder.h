@@ -185,7 +185,7 @@ static void recWork() {
     music.recordSaveToTFCard(k10path, REC_CHUNK_SEC);   // 이 줄이 끝날 때까지 한 조각을 녹음한다
 #if !REC_BACKGROUND
     if (recStopWanted()) { gRecStopAsk = true; gRecStopMs = millis(); }
-    else { clearScreen(); recorderDraw(); k10.canvas->updateCanvas(); }   // 흐른 시간을 조각마다 고쳐 보여 준다
+    else { clearScreen(); recorderDraw(); showCanvas(); }   // 흐른 시간을 조각마다 고쳐 보여 준다
 #endif
   }
   // 멈추기를 누른 때까지만 남긴다. 끝까지 찼으면(최대 길이) 마지막 조각을 통째로 쓴다.
@@ -325,7 +325,7 @@ static void recorderActionA() {
 #if !REC_BACKGROUND
     // 뒤에서 못 돌리는 방식: 여기서 끝까지 녹음한다. 조각이 끝날 때마다 A를 눌렀는지 본다.
     ledRecording(true);
-    clearScreen(); recorderDraw(); k10.canvas->updateCanvas();
+    clearScreen(); recorderDraw(); showCanvas();
     recWork();
     ledRecording(false);
 #endif

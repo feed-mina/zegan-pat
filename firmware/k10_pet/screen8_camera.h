@@ -99,7 +99,7 @@ static void shotShowSaving() {
   gShotSaving = true;
   fillRect(0, SCR_H - 76, SCR_W, 76, C_BG);
   textCenter(T("찰칵! 저장 중...", "SNAP! SAVING..."), SCR_H - 60, C_YEL, 24);
-  k10.canvas->updateCanvas();
+  showCanvas();
 }
 
 static bool shotBlockedByRec() {

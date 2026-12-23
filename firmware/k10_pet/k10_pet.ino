@@ -188,10 +188,13 @@ static void perfLoop(int scr) {
 
 static void drawCurrent() {
   unsigned long t0 = millis();
+#if FB_USED
+  gFbHole = gCur == SCR_CAMERA && cameraWantsVideo();
+#endif
   if (gCur == SCR_CAMERA) {
     k10.canvas->canvasClear();   // 카메라 화면: 검게 칠하지 않고 투명하게만 지워서 가운데로 카메라 영상이 보이게 한다
   } else {
-    camBg(false);   // 그림판을 통째로 지우는 동안 뒤의 카메라 영상이 비치지 않게 먼저 끈다
+    if (!fbOn()) camBg(false);   // 예전 방식: 그림판을 통째로 지우는 동안 뒤의 카메라 영상이 비치지 않게 먼저 끈다
     clearScreen();
   }
   switch (gCur) {
@@ -205,10 +208,10 @@ static void drawCurrent() {
     case SCR_CAMERA:   cameraDraw(); break;
     case SCR_ALARM:    alarmDraw(); break;
   }
-  if (recBusy() && gCur != SCR_RECORDER && gCur != SCR_ALARM) fillCircle(SCR_W - 10, 30, 4, C_RED);   // 다른 화면에서도 "녹음 중" 빨간 점
+  if (recBusy() && gCur != SCR_RECORDER && gCur != SCR_ALARM) fillCircle(SCR_W - 10, gCur == SCR_CAMERA ? 24 : 30, 4, C_RED);   // 다른 화면에서도 "녹음 중" 빨간 점
   bool light = (gCur == SCR_FACE && !gFaceNight) || gCur == SCR_ARRIVAL || gCur == SCR_SOUND;   // 밝은 바탕
   if (gCur != SCR_ALARM) drawDots(gEnabled, gCur, light);
-  k10.canvas->updateCanvas();
+  showCanvas();
   if (gCur == SCR_FACE && camWanted(millis())) camBg(true);   // 표정 화면은 다 그린 뒤에 카메라 영상을 다시 켠다 (카메라를 켜 둘 때만)
   if (gCur == SCR_CAMERA) camBg(cameraWantsVideo(), true);     // 카메라 화면은 늘 영상을 켠다 (카드가 없으면 끔)
   gDirty = false;
@@ -219,12 +222,49 @@ static void drawCurrent() {
   if (took > 700) Serial.printf("[draw] screen %d took %lums\n", gCur, took);
 }
 
+// 켜자마자 재간이를 띄운다. 카메라(얼굴 찾기) 준비가 몇 초 걸릴 수 있어서, 그동안 검은 화면 대신 재간이가 보이게 한다.
+// 공식 예제 순서대로 그림판은 카메라 준비 뒤에 만들어야 해서, 여기서는 그림판 없이 밑그림을 사진처럼 바로 붙인다.
+// 카메라 일꾼이 생기기 전에 붙이고, 카메라 영상을 꺼 둔 동안(그림판에 첫 화면을 그린 직후)에 떼어 내야 서로 부딪치지 않는다.
+#if FB_USED && !TEST_MODE
+static lv_obj_t *gSplash = nullptr;
+static lv_img_dsc_t gSplashImg;
+static void splashShow() {
+  fbBegin();
+  if (!fbOn() || gCur != SCR_FACE) return;
+  fillRect(0, 0, SCR_W, SCR_H, faceBg());
+  drawBars();
+  drawFaceAll(Look());
+  drawDots(gEnabled, gCur, true);
+  gSplashImg.header.always_zero = 0;
+  gSplashImg.header.w = SCR_W;
+  gSplashImg.header.h = SCR_H;
+  gSplashImg.header.cf = LV_IMG_CF_TRUE_COLOR;
+  gSplashImg.data_size = SCR_W * SCR_H * sizeof(lv_color_t);
+  gSplashImg.data = (const uint8_t *)gFb;
+  gSplash = lv_img_create(lv_scr_act());
+  lv_img_set_src(gSplash, &gSplashImg);
+  lv_obj_set_pos(gSplash, 0, 0);
+  lv_task_handler();
+  Serial.printf("[boot] chick shown at %lums\n", millis());
+}
+static void splashHide() {
+  if (gSplash) lv_obj_del(gSplash);
+  gSplash = nullptr;
+}
+#else
+static void splashShow() { fbBegin(); }
+static void splashHide() {}
+#endif
+
 void setup() {
   Serial.begin(115200);
   unsigned long bootT0 = millis();
   k10.begin();
   k10.initScreen(2);           // 세로 방향 (가로 240 × 세로 320)
   unsigned long bootScreen = millis();
+  decideScreens();
+  splashShow();
+  unsigned long bootSplash = millis();
 #if !TEST_MODE
   camSetupBeforeCanvas();      // 공식 예제 순서: 카메라 준비는 그림판을 만들기 전에
 #endif
@@ -235,7 +275,6 @@ void setup() {
   led(0x000000);
   randomSeed(esp_random());     // ESP32 칩의 무작위 숫자
 
-  decideScreens();
   alarmSetup();
 #if TEST_MODE
   // 테스트 모드: 카메라·와이파이 없이 화면만 넘겨 본다
@@ -248,6 +287,10 @@ void setup() {
   testShow(0);
   return;
 #endif
+  // 첫 화면을 카드·카메라 켜기보다 먼저 그린다. 끝에서 enterScreen 이 한 번 더 부르지만 같은 그림이라 눈에 띄지 않는다.
+  enterScreen(gCur);
+  drawCurrent();
+  splashHide();
   faceSetup();
   unsigned long bootFace = millis();
 
@@ -257,8 +300,8 @@ void setup() {
   Serial.println(gSdOk ? "[sd] ok" : "[sd] failed");
 #endif
   // 켜는 데 어디서 시간이 걸렸나 (1000 = 1초). 첫 화면이 실제로 뜬 때는 바로 뒤의 "[boot] first screen" 줄.
-  Serial.printf("[boot] screen %lums · camera %lums · canvas+face %lums · card %lums\n",
-                bootScreen - bootT0, bootCam - bootScreen, bootFace - bootCam, millis() - bootFace);
+  Serial.printf("[boot] screen %lums · chick %lums · camera %lums · canvas+face %lums · card %lums\n",
+                bootScreen - bootT0, bootSplash - bootScreen, bootCam - bootSplash, bootFace - bootCam, millis() - bootFace);
 
   // 와이파이는 기다리지 않는다. 연결을 시작만 하고 바로 첫 화면을 그린다 (붙으면 wifiTick 이 시각을 맞춘다).
   // 전에는 여기서 "와이파이 연결 중..." 을 띄우고 길게는 15초를 기다려서, 재간이가 늦게 나왔다 (2026-12-20).

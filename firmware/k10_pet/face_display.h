@@ -304,23 +304,23 @@ static void drawFaceAll(const Look &L) {
 }
 
 // ---------------------------------------------------------------------
-// 구역만 다시 그리기 (화면 전체를 지우지 않으므로 번쩍임이 적다)
+// 구역만 다시 그리기 (바뀐 줄만 내보내므로 빠르다)
 // ---------------------------------------------------------------------
 static void redrawEyes(const Look &L) {
   fillRect(EYE_BAND_X, EYE_BAND_Y, EYE_BAND_W, EYE_BAND_H, bodyColor(L));
   fillCircle(CH_X, 204, 24, L.dimmed ? 0xCDB76A : C_BELLY);   // 배가 띠에 걸친 부분을 다시
   drawFeatures(L);
-  k10.canvas->updateCanvas();
+  showCanvas();
 }
 
 static void redrawFace(const Look &L) {
   fillRect(0, FACE_AREA_Y, SCR_W, FACE_AREA_H, faceBg());
   drawFaceAll(L);
-  k10.canvas->updateCanvas();
+  showCanvas();
 }
 
 static void redrawBars() {
   fillRect(0, 0, SCR_W, BAR_AREA_H, faceBg());
   drawBars();
-  k10.canvas->updateCanvas();
+  showCanvas();
 }

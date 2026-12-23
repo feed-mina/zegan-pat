@@ -51,7 +51,7 @@ static void talkDraw() {
 static void talkShow(TalkState s, uint32_t ledColor) {
   gTalk = s;
   led(ledColor);
-  clearScreen(); talkDraw(); k10.canvas->updateCanvas();
+  clearScreen(); talkDraw(); showCanvas();
 }
 
 static void talkFail(const String &why) {

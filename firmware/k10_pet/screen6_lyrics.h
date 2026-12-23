@@ -222,7 +222,7 @@ static void lyricsDraw() {
 static void lyricsShow(LyrRec r, uint32_t ledColor) {
   gLyrRec = r;
   led(ledColor);
-  clearScreen(); lyricsDraw(); k10.canvas->updateCanvas();
+  clearScreen(); lyricsDraw(); showCanvas();
 }
 
 static void lyricsSay(const String &msg) { gLyrMsg = msg; lyricsShow(LR_MSG, 0x000000); }
