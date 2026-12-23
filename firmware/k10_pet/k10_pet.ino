@@ -91,6 +91,7 @@ static void enterScreen(int id) {
   gCur = id;
   gLastButtonAt = millis();
   led(0x000000);
+  if (id != SCR_LYRICS) gMusicAuto = false;
   if (id != SCR_FACE) { gameCancel(); camPause(); }
   if (id == SCR_FACE) faceEnter();
   if (id == SCR_LYRICS) lyricsEnter();
@@ -350,6 +351,7 @@ void loop() {
   }
   if (gLongB) {
     gLongB = false; gShortB = false;
+    if (gCur == SCR_LYRICS && !lyricsBusy()) musicLeftByButton();
     if (!(gCur == SCR_LYRICS && lyricsBusy())) enterScreen(SCR_FACE);
   }
   if (gShortB) {
@@ -358,7 +360,10 @@ void loop() {
     if (gCur == SCR_FACE && gameWantsB()) faceActionB();   // 게임 중 B = 보
     else if (gCur == SCR_LYRICS && lyricsWantsB()) { lyricsActionB(); gDirty = true; }   // 가사 넘겨 보기 중 B = 위로
     else if (gCur == SCR_LYRICS && lyricsBusy()) { }        // 듣는 중에는 그대로
-    else if (gCanSwitch) nextScreen();
+    else if (gCanSwitch) {
+      if (gCur == SCR_LYRICS) musicLeftByButton();
+      nextScreen();
+    }
   }
   // A 길게: 표정 화면 = QR 보기, 가사 화면에서 3초 넘게 = 주변 노래 듣기. 다른 화면에서는 짧게와 같다
   if (gHoldA || gLongA) {
@@ -406,6 +411,16 @@ void loop() {
     if (gCur != SCR_FACE) enterScreen(SCR_FACE);
     faceLeaveAlert(gLeaveAlertLabel);
     if (!gDirty) faceTick();
+  }
+
+  // 폰에서 노래를 틀면 가사 화면으로, 노래가 한참 멈추면 표정 화면으로
+  if (gEnabled[SCR_LYRICS]) {
+    int go = musicWatch(gCur == SCR_FACE, gCur == SCR_LYRICS, !gameActive() && gEvent != EX_RUN);
+    if (go) {
+      gMusicOpening = go > 0;
+      enterScreen(go > 0 ? SCR_LYRICS : SCR_FACE);
+      drawCurrent();
+    }
   }
 
   // 3) 화면마다 할 일 (센서 읽기, 시간 지나기, 새로 받기)

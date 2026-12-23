@@ -39,6 +39,7 @@ static bool gLyrFollow = true;                    // 박자 따라가는 중 (A 
 static int gLyrPage = 0;
 static int gLyrShownIdx = -2;                     // 마지막으로 그린 줄 번호
 static unsigned long gLyrPollAt = 0, gLyrPollGap = 0;
+static bool gMusicOpening = false;                // 노래를 틀어서 저절로 막 열렸다 (첫 대답 전)
 
 // 듣고 알아내기
 enum LyrRec { LR_IDLE = 0, LR_LISTEN, LR_THINK, LR_FOUND, LR_MSG };
@@ -211,6 +212,12 @@ static void lyricsDraw() {
       break;
   }
   if (gLyrKind != LYK_DEMO) { lyricsDrawSong(); return; }
+  // 노래를 틀어서 막 열렸을 때: 가사를 받는 동안
+  if (gMusicOpening) {
+    drawTag(T("가사", "LYRICS"));
+    textCenter(T("가사를 가져오는 중...", "LOADING LYRICS..."), 140, C_GREY, 16);
+    return;
+  }
   // 노래가 없을 때: 예전 가사 큐브
   drawTag(T("가사 큐브", "LYRIC CUBE"));
   String w = LYRICS[gLyricI % LYRIC_N];
@@ -241,42 +248,144 @@ static void lyricsLoadJson(JsonDocument &doc, bool heard) {
   lyricsEnd((long)(doc["posMs"] | 0), (bool)(doc["playing"] | false));
 }
 
+// ---------------------------------------------------------------------
+// 뒤에서 묻기: "지금 무슨 노래가 어디쯤 나오나". 화면이 멈추지 않게 따로 도는 일꾼이 묻고, 대답은 gAns 에 남긴다.
+// gAsk 가 1 인 동안에는 일꾼만, 그 밖에는 본 프로그램만 gAns 를 만진다.
+// ---------------------------------------------------------------------
+#ifndef MUSIC_AUTO
+#define MUSIC_AUTO 1
+#endif
+#ifndef MUSIC_WATCH_SEC
+#define MUSIC_WATCH_SEC 10
+#endif
+#ifndef MUSIC_HOME_SEC
+#define MUSIC_HOME_SEC 60
+#endif
+struct MusicAns { int code = 0; char id[20] = ""; long posMs = 0; bool playing = false; unsigned long at = 0; };
+static MusicAns gAns;
+static char gAskHave[20] = "";          // 이미 아는 곡 (서버가 가사를 다시 안 보내게)
+
+static void askWork() {
+  JsonDocument doc;
+  int code = httpGetJson(String(ZEGAN_URL) + "/api/pet/music?have=" + urlEncode(gAskHave), doc, 4000, true);
+  gAns.code = code;
+  gAns.at = millis();
+  gAns.posMs = (long)(doc["posMs"] | 0);
+  gAns.playing = (bool)(doc["playing"] | false);
+  const char *id = doc["id"] | "";
+  strncpy(gAns.id, id, sizeof(gAns.id) - 1);
+  gAns.id[sizeof(gAns.id) - 1] = 0;
+}
+static void askTask(void *) {
+  askWork();             // 일꾼을 끝내기 전에 연결과 글자들을 모두 치우려고 함수를 따로 뒀다
+  gAsk = 2;
+  vTaskDelete(NULL);
+}
+// 묻기 시작. 뒤에서 못 돌리면: mustAnswer 이면 여기서 바로 묻고(잠깐 멈춤), 아니면 그만둔다
+static bool askStart(const String &have, bool mustAnswer) {
+  if (gAsk != 0) return false;
+  strncpy(gAskHave, have.c_str(), sizeof(gAskHave) - 1);
+  gAskHave[sizeof(gAskHave) - 1] = 0;
+  gAsk = 1;
+  bool room = ESP.getFreeHeap() >= 70 * 1024;   // 보안 연결 40k + 일꾼 12k + 여유 (제안값)
+  if (room && xTaskCreatePinnedToCore(askTask, "music", 12 * 1024, nullptr, 1, nullptr, 0) == pdPASS) return true;
+  if (mustAnswer) { askWork(); gAsk = 2; return true; }
+  gAsk = 0;
+  return false;
+}
+
+// 새 곡: 가사를 통째로 받는다 (이때만 화면이 잠깐 멈춘다). 받았으면 true
+static bool lyricsFetchSong() {
+  JsonDocument doc;
+  int code = httpGetJson(String(ZEGAN_URL) + "/api/pet/music?have=", doc, 5000);
+  String id = (const char *)(doc["id"] | "");
+  if (code != 200 || id.length() == 0) return false;
+  gLyrPhoneId = id;
+  lyricsLoadJson(doc, false);
+  Serial.printf("[music] kind %d rows %d\n", (int)gLyrKind, gLyrN);
+  return true;
+}
+
 // MUSIC_POLL_SEC 초마다 "지금 노래"를 묻는다. 화면이 바뀌어야 하면 true
 static bool lyricsPoll(unsigned long now) {
 #if MUSIC_SYNC
-  if (gLyrPollAt != 0 && now - gLyrPollAt < gLyrPollGap) return false;
-  if (netPaused()) return false;   // 녹음 중에는 묻지 않는다. 끝나면 바로 다시 묻는다
+  if (gAsk == 1) return false;
+  if (gAsk == 0) {
+    if (gLyrPollAt != 0 && now - gLyrPollAt < gLyrPollGap) return false;
+    if (netPaused()) return false;   // 녹음 중에는 묻지 않는다. 끝나면 바로 다시 묻는다
+    gLyrPollAt = now ? now : 1;
+    gLyrPollGap = (unsigned long)MUSIC_POLL_SEC * 1000UL;
+    if (!gWifiOk) { gLyrPollGap = 30000; return false; }
+    askStart(gLyrPhoneId, true);
+    if (gAsk != 2) return false;
+  }
+  gAsk = 0;   // 대답을 읽는다
   gLyrPollAt = now ? now : 1;
   gLyrPollGap = (unsigned long)MUSIC_POLL_SEC * 1000UL;
-  if (!gWifiOk) { gLyrPollGap = 30000; return false; }
-  JsonDocument doc;
-  int code = httpGetJson(String(ZEGAN_URL) + "/api/pet/music?have=" + urlEncode(gLyrPhoneId.c_str()), doc, 4000);
-  gLyrPollAt = millis();
-  if (code != 200) { gLyrPollGap = 30000; return false; }   // 서버에 창구가 없거나 끊김: 30초 뒤 다시
-  String id = (const char *)(doc["id"] | "");
-  if (id.length() == 0) {                                   // 폰에서 트는 노래가 없다
+  if (gAns.code != 200) { gLyrPollGap = 30000; return false; }   // 서버에 창구가 없거나 끊김: 30초 뒤 다시
+  if (!gAns.id[0]) {                                        // 폰에서 트는 노래가 없다
     bool had = gLyrPhoneId.length() > 0 && !gLyrHeard;
     gLyrPhoneId = "";
+    if (!gLyrHeard) gLyrPlaying = false;
     if (had) lyricsClear();
     return had;
   }
-  if (id != gLyrPhoneId) {                                  // 새 곡: 가사를 통째로 받는다 (들어서 알아낸 곡도 바꾼다)
-    gLyrPhoneId = id;
-    lyricsLoadJson(doc, false);
-    Serial.printf("[music] %s / %s kind %d rows %d\n", gLyrTitle.c_str(), gLyrArtist.c_str(), (int)gLyrKind, gLyrN);
-    return true;
-  }
+  if (gLyrPhoneId != gAns.id) return lyricsFetchSong();     // 새 곡 (들어서 알아낸 곡도 바꾼다)
   if (!gLyrHeard) {                                         // 같은 곡: 위치와 재생 여부만 맞춘다
     bool was = gLyrPlaying;
-    gLyrPosMs = (long)(doc["posMs"] | 0);
-    gLyrPosAt = millis();
-    gLyrPlaying = (bool)(doc["playing"] | false);
+    gLyrPosMs = gAns.posMs;
+    gLyrPosAt = gAns.at;
+    gLyrPlaying = gAns.playing;
     return was != gLyrPlaying;
   }
 #else
   (void)now;
 #endif
   return false;
+}
+
+// ---------------------------------------------------------------------
+// 노래를 틀면 저절로 가사 화면으로 (MUSIC_AUTO)
+// ---------------------------------------------------------------------
+static bool gMusicAuto = false;          // 지금 가사 화면이 저절로 열린 것인가
+static bool gMusicDismissed = false;     // 노래 중에 버튼으로 나갔다 → 노래가 한 번 멈출 때까지 다시 열지 않는다
+static unsigned long gWatchAt = 0, gWatchGap = 0, gQuietAt = 0;
+
+// 버튼으로 가사 화면을 떠날 때 본 프로그램이 부른다
+static void musicLeftByButton() { if (gLyrPlaying) gMusicDismissed = true; gMusicAuto = false; }
+
+// 매 바퀴. 돌려주는 값: 1 = 가사 화면을 열 때 · −1 = 표정 화면으로 돌아갈 때 · 0 = 그대로
+static int musicWatch(bool onFace, bool onLyrics, bool free) {
+#if MUSIC_SYNC && MUSIC_AUTO
+  unsigned long now = millis();
+  if (onLyrics) {
+    if (!gMusicAuto) return 0;
+    if (gLyrPlaying || gLyrRec != LR_IDLE || gLyrHeard) { gQuietAt = 0; return 0; }
+    if (gQuietAt == 0) gQuietAt = now ? now : 1;
+    return now - gQuietAt >= (unsigned long)MUSIC_HOME_SEC * 1000UL ? -1 : 0;
+  }
+  if (!onFace) { if (gAsk == 2) gAsk = 0; return 0; }
+  if (gAsk == 2) {
+    gWatchGap = (unsigned long)(gAns.code == 200 ? MUSIC_WATCH_SEC : 60) * 1000UL;
+    bool playing = gAns.code == 200 && gAns.id[0] && gAns.playing;
+    if (gAns.code == 200 && !playing) gMusicDismissed = false;
+    if (playing && !gMusicDismissed && free) {   // 대답(gAsk 2)은 남겨 둔다. 가사 화면이 바로 이어서 쓴다
+      gMusicAuto = true;
+      gQuietAt = 0;
+      return 1;
+    }
+    gAsk = 0;
+    return 0;
+  }
+  if (gAsk == 0 && gWifiOk && !netPaused() && (gWatchAt == 0 || now - gWatchAt >= gWatchGap)) {
+    gWatchAt = now ? now : 1;
+    gWatchGap = (unsigned long)MUSIC_WATCH_SEC * 1000UL;
+    askStart(String(gAns.id), false);
+  }
+#else
+  (void)onFace; (void)onLyrics; (void)free;
+#endif
+  return 0;
 }
 
 // A 3초 = 주변 노래를 듣고 알아낸다
@@ -294,6 +403,7 @@ static void lyricsActionHoldA() {
   lyricsShow(LR_THINK, C_PURPLE);
   File in = SD.open(SONG_IN_SD, FILE_READ);
   if (!in) { lyricsSay(T("녹음이 안 됐어요", "NO RECORDING")); return; }
+  netWaitAsk();
   WiFiClientSecure client;
   client.setInsecure();
   client.setHandshakeTimeout(15);   // 보안 연결은 15초까지만 기다린다 (기본 2분)
@@ -332,6 +442,7 @@ static bool lyricsTick() {
   }
   if (gLyrRec != LR_IDLE) return false;
   bool changed = lyricsPoll(now);
+  if (gMusicOpening && gAsk != 1) { gMusicOpening = false; changed = true; }
   if (gLyrKind == LYK_SYNC) {
     if (gLyrFollow && lyricsIdx() != gLyrShownIdx) changed = true;
     return changed;
