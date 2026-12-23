@@ -10,6 +10,11 @@
 #define WIFI_SSID     "와이파이-이름"
 #define WIFI_PASS     "와이파이-비밀번호"
 
+// 두 번째 와이파이 (밖에서 쓸 휴대폰 핫스팟 등). 첫째가 안 잡히면 저절로 이것을 찾는다. 없으면 빈칸 "" 그대로.
+// 휴대폰 핫스팟은 주파수를 2.4GHz 로 맞춰 둔다.
+#define WIFI_SSID2    ""
+#define WIFI_PASS2    ""
+
 // Zegan 서버에 LIVE_PASSCODE 를 정해 두었다면 같은 값. 정하지 않았으면 빈칸 "" 그대로.
 #define ZEGAN_PASS    ""
 

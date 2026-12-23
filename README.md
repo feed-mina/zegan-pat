@@ -394,6 +394,8 @@ ffmpeg -framerate 3 -i burst001/%04d.bmp -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2"
 
 `firmware/k10_pet/secrets.example.h` 를 복사해 같은 폴더에 `secrets.h` 로 저장하고, 와이파이 이름과 비밀번호를 적는다. 2.4GHz 와이파이여야 한다. `secrets.h` 는 깃허브에 올라가지 않는다.
 
+와이파이를 두 개 기억할 수 있다. `WIFI_SSID2` · `WIFI_PASS2` 에 휴대폰 핫스팟을 적으면, 집 와이파이가 12초 안에 안 잡힐 때 핫스팟을 찾고 붙을 때까지 번갈아 찾는다. 두 줄이 없는 예전 `secrets.h` 도 그대로 된다.
+
 ### 4번: 도착 화면
 
 `config.h` 의 도착 부분을 고친다.

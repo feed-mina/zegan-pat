@@ -184,6 +184,7 @@ static int gTripRoute = -1;           // 받아 둔 정보가 어느 구간 것�
 static unsigned long gTripDataAt = 0; // gCars 를 받은 시각 (millis)
 static int gTripDataMin = -1;         // 그때의 시계 (분). 모르면 -1
 static String gTripDataId = "";       // gCars 가 어느 구간 것인가 (서버 구간을 새로 읽으면 번호가 바뀔 수 있어 내용으로 적는다)
+static bool gTripNoWifi = false;      // 와이파이가 없어서 못 받았다 → 붙으면 바로 다시 받는다
 static bool gTripKept = false;        // 방금 못 받아서 예전 정보를 보여 주는 중
 
 static String tripId(const TripRoute &r) {
@@ -234,7 +235,9 @@ static void tripFetch(int timeoutMs = 10000) {
   gTripMissing = "";
   if (gRouteN == 0) tripSetup();
   const TripRoute &r = gRoutes[gRouteCur];
-  if (!gWifiOk && !wifiConnect()) {
+  // 와이파이는 wifiTick 이 뒤에서 계속 찾는다. 여기서 기다리면 화면이 멈추므로, 붙는 순간 다시 받게 표시만 해 둔다
+  gTripNoWifi = !gWifiOk;
+  if (gTripNoWifi) {
     gTripAt = millis(); gTripRoute = gRouteCur;
     if (!tripKeepLast(r)) gTripError = T("와이파이 없음", "NO WIFI");
     return;
@@ -392,7 +395,7 @@ static void tripBackgroundTick(bool onArrivalScreen) {
   if (act < 0) return;
 
   // 도착 화면에 있으면 화면이 직접 받는다
-  if (!paused && !onArrivalScreen && (gTripAt == 0 || gTripRoute != gRouteCur || now - gTripAt >= (unsigned long)ARRIVAL_REFRESH_MIN * 60000UL)) {
+  if (!paused && !onArrivalScreen && (gTripAt == 0 || gTripRoute != gRouteCur || (gTripNoWifi && gWifiOk) || now - gTripAt >= (unsigned long)ARRIVAL_REFRESH_MIN * 60000UL)) {
     tripFetch(5000);
   }
   if (gTripRoute != act) return;
