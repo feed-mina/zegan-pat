@@ -24,10 +24,24 @@ static String routeRest(const TripCar &c) {
   return c.line.length() ? c.name : String("");
 }
 
+// 새로 못 받아서 예전 정보를 보여 줄 때, 오른쪽 위에 "14:53 기준"
+static void arrivalDrawOld(uint32_t color) {
+  if (!tripIsOld()) return;
+  String s = gTripDataMin >= 0 ? hhmm(gTripDataMin) + T(" 기준", " DATA") : String(T("조금 전 정보", "OLD DATA"));
+  text(s, SCR_W - 10 - textWidth(s, 16), 6, color, 16);
+}
+
+// 맨 아래 안내. 연결이 끊겼으면 앞에 그 말을 붙인다
+static String arrivalHint() {
+  String a = gRouteN > 1 ? T("A: 다음 구간", "A: NEXT ROUTE") : T("A: 새로 받기", "A: REFRESH");
+  return gTripKept ? T("연결 끊김 · ", "OFFLINE · ") + a : a;
+}
+
 // 버스 곧 도착: 노란 화면, 큰 남은 분
 static void arrivalDrawSoon(const TripCar &c, int min) {
   fillRect(0, 0, SCR_W, SCR_H, C_YEL);
   drawTag(T("도착", "ARRIVAL"));
+  arrivalDrawOld(C_NIGHT);
   fillCircle(120, 112, 62, C_WHITE);
   fillCircle(120, 112, 56, 0xFFF8E1);
   drawBigNum(String(min < 1 ? 0 : min), 120, 82, 26, 46, 7, C_NIGHT);
@@ -59,7 +73,8 @@ static void arrivalDraw() {
 
   fillRect(0, 0, SCR_W, SCR_H, C_CREAM);
   drawTag(T("도착", "ARRIVAL"));
-  if (gTripMock) text(T("시험용 정보", "TEST DATA"), 150, 6, C_AMBER, 16);
+  arrivalDrawOld(0xB45309);   // 크림 바탕에서 잘 보이는 진한 주황
+  if (gTripMock && !tripIsOld()) text(T("시험용 정보", "TEST DATA"), 150, 6, C_AMBER, 16);
   if (gRouteN > 1) text(String(gRouteCur + 1) + "/" + String(gRouteN), 110, 6, C_MUTED, 16);
 
   // 구간 이름표 (가운데 둥근 칩)
@@ -80,7 +95,14 @@ static void arrivalDraw() {
     return;
   }
   if (gTripError.length()) {
-    textCenter(gTripError, 120, C_ORANGE, 24);
+    if (gTripMissing.length()) {   // "6502번" / "아직 없음"
+      // 큰 글꼴에는 프로그램 글에 쓴 한글만 있어서, 한글 노선 이름은 작은 글씨로 쓴다
+      bool big = gRoutes[gRouteCur].type != "subway" && isAscii(gRoutes[gRouteCur].keys[0]);
+      textCenter(gTripMissing, big ? 100 : 106, C_NIGHT, big ? 24 : 16);
+      textCenter(gTripError, 136, C_ORANGE, 24);
+    } else {
+      textCenter(gTripError, 120, C_ORANGE, 24);
+    }
     textCenter(T("A: 다시 받기", "A: TRY AGAIN"), 268, C_MUTED, 16);
     led(0x000000);
     gArrMinDrawn = -2;
@@ -117,7 +139,7 @@ static void arrivalDraw() {
     if (i == 0 && gCarN > 1) fillRect(28, y + 32, 184, 1, 0xF0EBDC);
     y += 40;
   }
-  textCenter(gRouteN > 1 ? T("A: 다음 구간", "A: NEXT ROUTE") : T("A: 새로 받기", "A: REFRESH"), 274, C_MUTED, 16);
+  textCenter(arrivalHint(), 274, C_MUTED, 16);
   led(0x000000);
   gArrMinDrawn = p.idx >= 0 ? (carLeft(gCars[p.idx]) + 59) / 60 : -1;
 }

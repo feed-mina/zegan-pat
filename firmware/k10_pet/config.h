@@ -91,6 +91,7 @@
 #define ARRIVAL_TO      ""            // 알림 시간대 끝 "09:00"
 #define ARRIVAL_SOON_MIN 3            // 몇 분 안이면 주황 불을 켤까
 #define ARRIVAL_REFRESH_MIN 1         // 몇 분마다 새로 받을까 (도착 화면에 있거나 알림 시간대 안일 때)
+#define ARRIVAL_KEEP_MIN 10           // 연결이 끊겨도 마지막 도착 정보를 몇 분까지 보여 줄까 (화면 위에 "14:53 기준"이 뜬다. 0 = 안 남김)
 #define USE_SERVER_PLANS 1            // 1 = 서버의 텔레그램 알림 구간도 가져와 쓴다 (ZEGAN_PASS 가 있을 때만)
 #define LEAVE_ALERT     1             // 1 = 나갈 때가 되면 어느 화면에 있든 펫이 뛰며 알린다
 #define LEAVE_LEAD_MIN  1             // 나갈 시각 몇 분 전부터 알릴까 (0 = 딱 그때)

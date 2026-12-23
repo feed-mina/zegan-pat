@@ -5,6 +5,10 @@
 // 서버와 배포는 건드리지 않는다. 서버에 이미 있는 /api/live/arrivals 와 /api/live/alert(읽기만)를 쓴다.
 #pragma once
 
+#ifndef ARRIVAL_KEEP_MIN
+#define ARRIVAL_KEEP_MIN 10   // 예전 config.h 를 그대로 쓸 때
+#endif
+
 // ---------------------------------------------------------------------
 // 구간
 // ---------------------------------------------------------------------
@@ -163,10 +167,41 @@ struct TripCar {
 static TripCar gCars[3];
 static int gCarN = 0;
 static String gTripError = "";
+static String gTripMissing = "";      // 고른 노선이 도착 정보에 없을 때 그 이름 ("6502번"). 이때 gTripError 는 "아직 없음"
 static bool gTripMock = false;
 static bool gTripLoading = false;
 static unsigned long gTripAt = 0;     // 마지막으로 받은 시각 (millis). 0 = 아직
 static int gTripRoute = -1;           // 받아 둔 정보가 어느 구간 것인가
+// 연결이 끊겨도 마지막 정보를 잠시 남겨 두려고, 물어본 때(gTripAt)와 정보를 받은 때를 따로 적는다
+static unsigned long gTripDataAt = 0; // gCars 를 받은 시각 (millis)
+static int gTripDataMin = -1;         // 그때의 시계 (분). 모르면 -1
+static String gTripDataId = "";       // gCars 가 어느 구간 것인가 (서버 구간을 새로 읽으면 번호가 바뀔 수 있어 내용으로 적는다)
+static bool gTripKept = false;        // 방금 못 받아서 예전 정보를 보여 주는 중
+
+static String tripId(const TripRoute &r) {
+  String id = r.type + "|" + r.target;
+  for (int i = 0; i < r.nKeys; i++) id += "|" + r.keys[i];
+  return id;
+}
+
+// 못 받았을 때: 같은 구간의 예전 정보가 ARRIVAL_KEEP_MIN 분 안의 것이면 남긴다. 이미 지나간 차는 뺀다. 남은 차가 있으면 true
+static bool tripKeepLast(const TripRoute &r) {
+  unsigned long age = millis() - gTripDataAt;
+  int n = 0;
+  if (gTripDataAt != 0 && gTripDataId == tripId(r) && age < (unsigned long)ARRIVAL_KEEP_MIN * 60000UL) {
+    for (int i = 0; i < gCarN; i++) if (gCars[i].etaSec > (int)(age / 1000)) { if (n != i) gCars[n] = gCars[i]; n++; }
+  }
+  gCarN = n;
+  gTripKept = n > 0;
+  return gTripKept;
+}
+
+// 화면에 "14:53 기준"을 붙일까: 방금 못 받았거나, 녹음 등으로 새로 받기를 한 번 넘게 쉬었을 때
+static bool tripIsOld() {
+  return gCarN > 0 && (gTripKept || millis() - gTripDataAt > (unsigned long)(ARRIVAL_REFRESH_MIN + 1) * 60000UL);
+}
+
+static bool isAscii(const String &s);   // 아래에 있다
 
 static bool keyMatches(const TripRoute &r, const String &key, const String &line, const String &name) {
   if (r.nKeys == 0) return true;
@@ -176,12 +211,26 @@ static bool keyMatches(const TripRoute &r, const String &key, const String &line
   return false;
 }
 
+// 고른 노선 이름: "6502번", "6502번 등", "4호선 상행"
+static String tripKeyName(const TripRoute &r) {
+  String k = r.keys[0];
+  k.replace("|", " ");
+  if (r.type != "subway") k += T("번", "");
+  if (r.nKeys > 1) k += T(" 등", " ...");
+  return k;
+}
+
 static void tripFetch(int timeoutMs = 10000) {
   gTripLoading = false;
   gTripError = "";
+  gTripMissing = "";
   if (gRouteN == 0) tripSetup();
   const TripRoute &r = gRoutes[gRouteCur];
-  if (!gWifiOk && !wifiConnect()) { gTripError = T("와이파이 없음", "NO WIFI"); gTripAt = millis(); gTripRoute = gRouteCur; return; }
+  if (!gWifiOk && !wifiConnect()) {
+    gTripAt = millis(); gTripRoute = gRouteCur;
+    if (!tripKeepLast(r)) gTripError = T("와이파이 없음", "NO WIFI");
+    return;
+  }
 
   String url = String(ZEGAN_URL) + "/api/live/arrivals?type=" + r.type +
                (r.type == "subway" ? "&station=" : "&stop=") + urlEncode(r.target.c_str());
@@ -189,15 +238,25 @@ static void tripFetch(int timeoutMs = 10000) {
   int code = httpGetJson(url, doc, timeoutMs);
   gTripAt = millis();
   gTripRoute = gRouteCur;
-  gCarN = 0;
   if (code != 200) {
+    // 암호가 틀린 것은 기다려도 안 풀리니 바로 알린다. 나머지는 잠깐 끊긴 것일 수 있어 마지막 정보를 남긴다
+    if (code != 401 && tripKeepLast(r)) return;
+    gCarN = 0;
+    gTripKept = false;
     gTripError = code == 401 ? T("암호가 틀려요", "WRONG PASSCODE") : code == -2 ? T("정보가 이상해요", "BAD DATA") : T("서버 오류 ", "SERVER ") + String(code);
     return;
   }
+  gCarN = 0;
+  gTripKept = false;
+  gTripDataAt = gTripAt;
+  gTripDataMin = nowMinOfDay();
+  gTripDataId = tripId(r);
   gTripMock = String((const char *)(doc["mode"] | "")) == "mock";
 
   // 고른 노선만, 아직 떠나지 않은 차를 빠른 순서로 3대
+  bool seen = false;   // 고른 노선이 도착 정보에 있기는 한가
   for (JsonObject row : doc["rows"].as<JsonArray>()) {
+    if (keyMatches(r, (const char *)(row["key"] | ""), (const char *)(row["line"] | ""), (const char *)(row["name"] | ""))) seen = true;
     int away = row["away"].isNull() ? 99 : (int)(row["away"] | 99);
     if (away == -1) continue;
     int s = row["etaSec"].isNull() ? (away == 0 ? 0 : -1) : (int)(row["etaSec"] | -1);
@@ -218,13 +277,20 @@ static void tripFetch(int timeoutMs = 10000) {
     gCars[at] = c;
     if (gCarN < 3) gCarN++;
   }
-  if (gCarN == 0) gTripError = T("지금 오는 차 없음", "NO RIDE NOW");
+  if (gCarN == 0) {
+    bool named = r.nKeys > 0 && !seen;
+#if !KOREAN_TEXT
+    named = named && isAscii(r.keys[0]);   // 기본 글꼴은 한글 노선 이름을 못 그린다
+#endif
+    gTripError = named ? T("아직 없음", "NOT YET") : T("지금 오는 차 없음", "NO RIDE NOW");
+    if (named) gTripMissing = tripKeyName(r);
+  }
 }
 
 // 받은 뒤 흐른 만큼 뺀 남은 초
 static int carLeft(const TripCar &c) {
   if (c.etaSec < 0) return -1;
-  int passed = (int)((millis() - gTripAt) / 1000);
+  int passed = (int)((millis() - gTripDataAt) / 1000);
   return c.etaSec - passed > 0 ? c.etaSec - passed : 0;
 }
 
