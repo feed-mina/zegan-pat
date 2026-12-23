@@ -145,6 +145,7 @@
 #define MOTION_DEBUG      0
 
 // 방 날씨 (온도 ℃ · 습도 %)
+#define TEMP_FIX_C        5.0    // 판이 스스로 뜨거워진 만큼 온도에서 뺀다. 10분 켜 둔 뒤 K10 이 방보다 2도 높으면 2를 더해 7.0, 2도 낮으면 3.0
 #define HOT_C             28     // 넘으면 땀방울, 기분이 조금씩 내려감
 #define COLD_C            18     // 아래면 덜덜, 파란 불, 에너지가 빨리 줄어듦
 #define HUMID_PCT         70     // 넘으면 축 처진 눈

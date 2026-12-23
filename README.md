@@ -478,6 +478,7 @@ cd zegan-pat/pi5 && ./run.sh
 | 도착 「지금 오는 차 없음」 | 몇 분인지 없이 "[4]번째 전역"만 오는 전철을 버렸다 | "4역 전"으로 보여 준다. 나갈 시각은 한 역에 2분으로 어림한다 |
 | 가사 큐브의 영어 단어 | 노래가 안 올 때 띄우던 시험용 단어 | 뺐다. 유튜브 뮤직과 이어졌는지, 무엇을 하면 되는지 보여 준다 |
 
+- 온도가 방보다 높게 나오던 것: 판이 스스로 뜨거워져서다. `TEMP_FIX_C`(기본 5.0도)만큼 빼고 습도도 맞춰 고친다. 5.0 은 [다른 K10 사용자의 측정](https://www.dfrobot.com/forum/topic/384786)에서 가져온 값이라 10분 켜 둔 뒤 온도계와 비교해 맞춘다.
 - 서버 고치기: `cd ~/zegan-pat && git fetch origin && git checkout main && git pull && sh server/install.sh` (받아쓰기까지 스스로 시험한다)
 - 버스와 전철을 같이 보려면 config.h 의 `ARRIVAL_MORE` 에 구간을 더 적는다.
 - K10 공식 묶음(DFRobot/framework-arduinounihiker)과 진짜 컴파일러로 빌드까지 했다. **실제 K10·마이크·유튜브 뮤직·구글로는 돌려 보지 않았다.**
