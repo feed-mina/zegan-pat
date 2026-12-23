@@ -1,23 +1,30 @@
 // 화면 · 실시간 통역 자막 (2026-12-23)
 // A = 시작. 켜져 있는 동안 듣는 소리를 재간이 집(server/)으로 계속 보내고, 돌아온 자막 그림을 띄운다.
 //   위 = 들은 말 한 문장, 아래(노랑) = 옮긴 말 한 문장
-//   A 짧게 = 방향 바꾸기 (외국어 → 한국어 ↔ 한국어 → 외국어) · A 길게 = 상대 말 바꾸기 · B = 끝내고 다음 화면
+//   A 짧게 = 방향 바꾸기 (외국어 → 한국어 ↔ 한국어 → 외국어) · A 길게 = 상대 말 고르기 · B = 끝내고 다음 화면
+//   고르기 목록: A 짧게 = 아래로 · A 길게 = 이 말로 · B = 그냥 닫기. 고른 말은 껐다 켜도 남는다
 // 메모리 카드는 쓰지 않는다. 듣는 일꾼(소리를 담는다)과 보내는 일꾼(서버와 주고받는다)이 뒤에서 따로 돈다.
 // 글자는 서버가 그림으로 그려 보내서, 재간이 글꼴에 없는 일본어·중국어도 보인다.
 #pragma once
+#include <Preferences.h>
 
 #ifndef USE_INTERP
 #define USE_INTERP 1
 #endif
-#ifndef INTERP_LANGS
-#define INTERP_LANGS { { "en", "영어" }, { "ja", "일본어" }, { "zh-Hans", "중국어" } }
+#ifndef INTERP_LANG_LIST
+#define INTERP_LANG_LIST { \
+  { "en", "영어" }, { "ja", "일본어" }, { "zh-Hans", "중국어" }, { "zh-Hant", "중국어(대만)" }, \
+  { "th", "태국어" }, { "vi", "베트남어" }, { "es", "스페인어" }, { "fr", "프랑스어" }, \
+  { "de", "독일어" }, { "it", "이탈리아어" }, { "pt-BR", "포르투갈어" }, { "ru", "러시아어" }, \
+  { "id", "인도네시아어" }, { "ms", "말레이어" }, { "fil", "필리핀어" }, { "mn", "몽골어" }, \
+  { "tr", "튀르키예어" }, { "hi", "힌디어" }, { "ar", "아랍어" }, { "km", "캄보디아어" } }
 #endif
 #ifndef INTERP_IDLE_SEC
 #define INTERP_IDLE_SEC 180
 #endif
 
 struct IpLang { const char *code, *name; };
-static const IpLang IP_LANGS[] = INTERP_LANGS;
+static const IpLang IP_LANGS[] = INTERP_LANG_LIST;
 static const int IP_LANG_N = sizeof(IP_LANGS) / sizeof(IP_LANGS[0]);
 
 static const int IP_W = 240, IP_TOP = 100, IP_BOTTOM = 124;               // 서버(interp.py)의 그림 크기와 같아야 한다
@@ -40,6 +47,7 @@ static bool gIpHas = false;                                // 보여 줄 그림�
 static String gIpMsg = "";                                 // 멈춘 뒤에 띄울 글
 static unsigned long gIpHeardAt = 0;                       // 마지막으로 자막이 바뀐 때
 static bool gIpShownReady = false;
+static int gIpPick = -1;                                   // 고르기 목록에서 짚은 줄 (-1 = 목록이 닫힘)
 
 static String ipDirName(int dir) {
   String other = IP_LANGS[gIpLang].name;
@@ -169,6 +177,7 @@ static const char *ipReason() {
   if (w == "no_key") return "서버에 구글 열쇠를 넣어 주세요";
   if (w == "key") return "구글 열쇠가 맞지 않아요";
   if (w == "quota") return "오늘 무료로 쓸 양을 다 썼어요";
+  if (w == "no_free") return "이 구글 열쇠는 무료로 쓸 수 없어요";
   if (w == "place") return "서버가 있는 나라에서는 구글 통역이 안 돼요";
   if (w == "wrong_token") return "암호(PET_TOKEN)가 달라요";
   if (w == "404" || w == "origin" || w == "403") return "재간이 집을 새 버전으로 올려 주세요";
@@ -216,18 +225,46 @@ static void interpStart() {
 
 static void ipChange() { if (gIpRun) { ipClear(); gIpTurn = gIpTurn + 1; } }
 
+// 고른 말을 판 안의 저장 칸에 적어 둔다 (차례가 바뀌어도 맞게 이름표로)
+static void ipLoadLang() {
+  static bool loaded = false;
+  if (loaded) return;
+  loaded = true;
+  Preferences box;
+  if (!box.begin("interp", true)) return;                   // 아직 고른 적이 없다
+  String code = box.getString("lang", "");
+  box.end();
+  for (int i = 0; i < IP_LANG_N; i++) if (code == IP_LANGS[i].code) gIpLang = i;
+}
+static void ipSaveLang() {
+  Preferences box;
+  if (!box.begin("interp", false)) return;
+  box.putString("lang", IP_LANGS[gIpLang].code);
+  box.end();
+}
+
 static void interpActionA() {
+  if (gIpPick >= 0) { gIpPick = (gIpPick + 1) % IP_LANG_N; return; }
   if (!gIpRun) { interpStart(); return; }
   gIpDir = 1 - gIpDir;
   ipChange();
 }
 
 static void interpHoldA() {
-  gIpLang = (gIpLang + 1) % IP_LANG_N;
+  if (gIpPick < 0) { gIpPick = gIpLang; return; }           // 목록 열기
+  bool other = gIpPick != gIpLang;
+  gIpLang = gIpPick;
+  gIpPick = -1;
+  if (!other) return;
+  ipSaveLang();
   if (gIpDir == 1) ipChange();
 }
 
-static void interpLeave() { interpStop(""); }
+static bool interpWantsB() { return gIpPick >= 0; }
+static void interpActionB() { gIpPick = -1; }
+
+static void interpLeave() { gIpPick = -1; interpStop(""); }
+static void interpEnter() { ipLoadLang(); }
 
 // ---------------------------------------------------------------------
 // 화면
@@ -244,8 +281,24 @@ static void ipDrawPicture(int y0, int rows, int from, uint32_t color) {
 #endif
 }
 
+static void ipDrawPick() {
+  static const int ROWS = 7, STEP = 32;
+  textCenterAt("한국어를 어느 말로?", 144, 6, C_YEL, 16);
+  int page = gIpPick / ROWS;
+  for (int i = 0; i < ROWS && page * ROWS + i < IP_LANG_N; i++) {
+    int k = page * ROWS + i, y = 34 + i * STEP;
+    if (k == gIpPick) roundRect(12, y, SCR_W - 24, STEP - 4, 8, C_YEL);
+    text(IP_LANGS[k].name, 28, y + 6, k == gIpPick ? 0x000000 : C_WHITE, 16);
+    if (k == gIpLang) text("지금", SCR_W - 60, y + 6, k == gIpPick ? 0x000000 : C_GREY, 16);
+  }
+  int pages = (IP_LANG_N + ROWS - 1) / ROWS;
+  textCenter(String(page + 1) + "/" + String(pages) + "  A: 아래 · 길게: 고르기", 262, C_GREY, 16);
+  textCenter("B: 닫기", 282, C_GREY, 16);
+}
+
 static void interpDraw() {
   drawTag("통역");
+  if (gIpPick >= 0) { ipDrawPick(); return; }
   if (!gIpRun) {
     textCenter(ipDirName(gIpDir), 40, C_YEL, 16);
     if (gIpMsg.length()) {

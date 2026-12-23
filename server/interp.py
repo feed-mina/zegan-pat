@@ -3,7 +3,7 @@
   K10 → POST /live?to=ko  (소리 조각: 16000Hz, 1채널, 16비트)  → 여기 → 구글
   K10 ← 자막 그림 (위 = 들은 말 한 문장, 아래 = 옮긴 말 한 문장)
 
-글자를 여기서 그림으로 그려 보내서, K10 글꼴에 없는 일본어·중국어도 화면에 나온다.
+글자를 여기서 그림으로 그려 보내서, K10 글꼴에 없는 일본어·태국어·아랍어 같은 글자도 화면에 나온다.
 구글이 만드는 통역 목소리는 쓰지 않고 버린다. 소리와 글은 저장하지도, 기록에 남기지도 않는다.
 
 시험: python server/interp.py --check   (한국어 한마디를 만들어 영어로 옮겨 본다)
@@ -20,6 +20,7 @@ import re
 import sys
 import threading
 import time
+import unicodedata
 
 URL = os.environ.get("GEMINI_LIVE_URL", "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
 MODELS = os.environ.get("GEMINI_MODEL", "gemini-4-live-translate,gemini-3.5-live-translate-preview").split(",")
@@ -32,8 +33,9 @@ STEP = 3200           # 구글에 한 번에 보내는 양: 0.1초
 
 # ── 문장 짝짓기 ──
 # 들은 말과 옮긴 말은 따로따로, 몇 글자씩, 몇 초 차이로 온다. 문장 끝(. ? ! 。)에서 나눠 순서대로 짝을 맞춘다.
-END = re.compile(r"""[.?!…][.?!…"'”’)\]]*(?=\s)|[。？！][。？！」』”’）]*""")
-ENDED = re.compile(r"""[.?!…。？！]["'”’)\]」』）]*\s*$""")
+END = re.compile(r"""[.?!…؟][.?!…؟"'”’)\]]*(?=\s)|[。？！।။។][。？！।။។」』”’）]*""")
+ENDED = re.compile(r"""[.?!…؟。？！।။។]["'”’)\]」』）]*\s*$""")
+NO_DOT = re.compile(r"[\u0e00-\u0eff]\s*$")          # 태국어·라오어는 문장 끝에 점을 안 찍고 한 칸 띄운다
 SHORT = re.compile(r"\b(Mr|Mrs|Ms|Dr|St|vs|No)\.\s*$")
 
 
@@ -79,6 +81,10 @@ class Captions:
     def told(self, text: str, now: float) -> None:
         self._quiet(now)
         for s in sentences(text):
+            if s[:1].isspace():                       # 옮긴 말에 점이 없으면, 다음 문장을 이미 들었을 때 띄어쓰기에서 넘어간다
+                k = next((k for k, p in enumerate(self.pairs) if not p.dst_end), None)
+                if k is not None and k < len(self.pairs) - 1 and NO_DOT.search(self.pairs[k].dst):
+                    self.pairs[k].dst_end = True
             i = next((i for i, p in enumerate(self.pairs) if not p.dst_end), len(self.pairs) - 1)
             before = next((p for p in reversed(self.pairs[: i + 1]) if p.dst), None)
             if before and re.search(r"\d\.$", before.dst) and s[:1].isdigit():
@@ -93,6 +99,8 @@ class Captions:
                 s = " " + s
             p.dst += s
             p.dst_end, p.dst_at = ended(p.dst), now
+            if p.dst_end and NO_DOT.search(p.src):    # 들은 말에 점이 없으면, 옮긴 말의 문장 끝에 맞춘다
+                p.src_end = True
 
     def view(self, now: float) -> tuple[str, str]:
         """지금 보여 줄 한 쌍. 옮긴 말이 온 가장 최근 쌍을 보여 주다가, 읽을 시간이 지나면 새로 들은 말로 넘어간다."""
@@ -108,27 +116,82 @@ class Captions:
 
 # ── 자막 그림: 가로 240 × 세로 224, 점 하나에 2비트(진하기 0~3). 위 100줄 = 들은 말, 아래 124줄 = 옮긴 말 ──
 W, TOP, BOTTOM, SIDE = 240, 100, 124, 8
-FONTS = os.environ.get("FONT_DIR", "/usr/share/fonts/opentype/noto")
+FONTS = os.environ.get("FONT_DIR", "/usr/share/fonts")
+# 글자마다 맞는 글꼴이 다르다. 여기에 없는 나라 글자는 빈 네모로 보인다
+SCRIPTS = (("Thai", "\u0e00-\u0e7f"), ("Lao", "\u0e80-\u0eff"), ("Arabic", "\u0600-\u06ff\u0750-\u077f"), ("Hebrew", "\u0590-\u05ff"),
+           ("Devanagari", "\u0900-\u097f"), ("Bengali", "\u0980-\u09ff"), ("Tamil", "\u0b80-\u0bff"), ("Myanmar", "\u1000-\u109f"),
+           ("Khmer", "\u1780-\u17ff"), ("CJK", "\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7a3\uf900-\ufaff\uff00-\uffef"))
+SCRIPT = [(name, re.compile(f"[{chars}]")) for name, chars in SCRIPTS]
+RIGHT_TO_LEFT = ("Arabic", "Hebrew")
 
 
-@functools.lru_cache(16)
-def font(size: int, bold: bool, face: int):
+@functools.lru_cache(64)
+def font(size: int, bold: bool, name: str, face: int = 0):
     from PIL import ImageFont
 
-    return ImageFont.truetype(f"{FONTS}/NotoSansCJK-{'Bold' if bold else 'Regular'}.ttc", size, index=face)
+    path = "opentype/noto/NotoSansCJK-{}.ttc" if name == "CJK" else "truetype/noto/NotoSans" + name + "-{}.ttf"
+    return ImageFont.truetype(f"{FONTS}/{path.format('Bold' if bold else 'Regular')}", size, index=face)
 
 
 def face_of(text: str) -> int:
-    """같은 한자도 나라마다 모양이 달라서 글꼴을 고른다: 0 일본 · 1 한국 · 2 중국"""
+    """같은 한자도 나라마다 모양이 달라서 글꼴을 고른다: 0 일본 · 1 한국 · 2 중국(간체) · 3 중국(번체)"""
     if re.search(r"[\u3040-\u30ff]", text):
         return 0
     return 1 if re.search(r"[\uac00-\ud7a3]", text) or not re.search(r"[\u4e00-\u9fff]", text) else 2
 
 
-def wrap(text: str, f, width: int) -> list[str]:
-    rows, cur = [], ""
+def script_of(ch: str) -> str:
+    return next((name for name, chars in SCRIPT if chars.match(ch)), "")
+
+
+class Pen:
+    """한 글을 그릴 글꼴 묶음. 나라 글자가 섞여 있으면 조각으로 나눠 각자 맞는 글꼴로 그린다."""
+
+    def __init__(self, text: str, size: int, bold: bool) -> None:
+        self.size, self.bold, self.face = size, bold, face_of(text)
+        found = {script_of(c) for c in text}
+        self.base = "CJK" if "CJK" in found else ""        # 영어·숫자·문장 부호는 바탕 글꼴로
+        self.rtl = any(s in found for s in RIGHT_TO_LEFT)
+
+    def parts(self, row: str) -> list:
+        out: list = []
+        for ch in row:
+            name = script_of(ch) or (out[-1][0] if ch == " " and out else self.base)
+            if out and out[-1][0] == name:
+                out[-1][1] += ch
+            else:
+                out.append([name, ch])
+        return [(t, font(self.size, self.bold, n, self.face if n == "CJK" else 0)) for n, t in out]
+
+    def width(self, row: str) -> float:
+        return sum(f.getlength(t) for t, f in self.parts(row))
+
+    def draw(self, draw, row: str, y: int) -> None:
+        parts, x = self.parts(row), SIDE
+        if self.rtl:                                       # 아랍어·히브리어는 오른쪽에서 왼쪽으로
+            parts, x = parts[::-1], W - SIDE - round(self.width(row))
+        for t, f in parts:
+            draw.text((x, y), t, font=f, fill=255, anchor="ls")
+            x += f.getlength(t)
+
+
+def clusters(text: str) -> list[str]:
+    """떼면 안 되는 글자끼리 묶는다: 위아래에 붙는 모음·성조, 태국어의 앞 모음과 뒤 글자"""
+    out: list[str] = []
     for ch in text:
-        if cur and ch not in "。、，．！？」』）)…" and f.getlength(cur + ch) > width:   # 문장 부호는 줄 끝에 매단다
+        glue = out and (unicodedata.category(ch)[0] == "M" or ch in "\u0e33\u0eb3\u200d" or ch in "。、，．！？」』）)…" or out[-1][-1] in "\u094d\u200d"
+                        or "\u0e40" <= out[-1][-1] <= "\u0e44" or "\u0ec0" <= out[-1][-1] <= "\u0ec4")
+        if glue:
+            out[-1] += ch
+        else:
+            out.append(ch)
+    return out
+
+
+def wrap(text: str, pen: Pen, width: int) -> list[str]:
+    rows, cur = [], ""
+    for ch in clusters(text):
+        if cur and pen.width((cur + ch).rstrip("。、，．！？」』）)…")) > width:   # 문장 부호는 줄 끝에 매단다
             cut = cur.rfind(" ")
             if ch == " ":
                 rows.append(cur); cur = ""
@@ -147,13 +210,13 @@ def panel(img, text: str, y: int, height: int, sizes: tuple, bold: bool) -> None
     if not text:
         return
     for size in sizes:
-        f, step = font(size, bold, face_of(text)), round(size * 1.28)
-        rows, room = wrap(text, f, W - SIDE * 2), height // step
+        pen, step = Pen(text, size, bold), round(size * 1.28)
+        rows, room = wrap(text, pen, W - SIDE * 2), height // step
         if len(rows) <= room:
             break
     draw = ImageDraw.Draw(img)
     for i, row in enumerate(rows[-room:]):         # 그래도 넘치면 뒷부분만
-        draw.text((SIDE, y + i * step + size), row, font=f, fill=255, anchor="ls")
+        pen.draw(draw, row, y + i * step + size)
 
 
 def picture(src: str, dst: str) -> bytes:
@@ -170,6 +233,8 @@ def picture(src: str, dst: str) -> bytes:
 def why(e: object) -> str:
     """구글이 끊은 까닭을 K10 이 보여 줄 짧은 이름으로"""
     s = str(e).lower()
+    if "free tier is not available" in s:
+        return "no_free"
     if "api key" in s or "api_key" in s or "401" in s or "403" in s or "permission" in s:
         return "key"
     if "quota" in s or "resource_exhausted" in s or "429" in s or "rate limit" in s:
@@ -237,7 +302,7 @@ class Live:
                 models.pop(0)
                 continue
             fails += 1
-            if reason in ("key", "quota", "place", "model") or fails >= 3:
+            if reason in ("key", "quota", "place", "model", "no_free") or fails >= 3:
                 self.error = reason
                 break
             time.sleep(fails)
@@ -309,6 +374,7 @@ def feed(pcm: bytes, to: str, new: bool) -> Live:
 
 
 WHY = {"key": "구글 열쇠가 맞지 않아요. 열쇠를 다시 복사해 주세요.", "quota": "무료로 쓸 수 있는 양을 다 썼어요. 나중에 다시 해 주세요.",
+       "no_free": "구글이 이 프로젝트에는 무료를 막아 뒀어요. 「무료 등급」 이라고 보이는 다른 프로젝트의 열쇠를 넣어 주세요.",
        "place": "서버가 있는 나라에서는 구글 통역을 쓸 수 없어요.", "model": "구글 통역 이름이 바뀌었어요.", "google": "구글 통역에 연결하지 못했어요."}
 
 

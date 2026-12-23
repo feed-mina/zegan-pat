@@ -1,4 +1,4 @@
-"""재간이 집 시험. python3 -B server/test_server.py  (필요한 것: pillow, websockets. 받아쓰기·목소리·헤르메스·구글은 가짜로 바꾼다)"""
+"""재간이 집 시험. python3 -B server/test_server.py  (필요한 것: pillow, websockets, 글꼴 fonts-noto-cjk · fonts-noto-core. 받아쓰기·목소리·헤르메스·구글은 가짜로 바꾼다)"""
 import base64
 import http.client
 import json
@@ -60,6 +60,8 @@ class Google:
             return ws.close(1007, "API key not valid. Please pass a valid API key.")
         if cls.mode == "quota":
             return ws.close(1011, "You exceeded your current quota, please check your plan")
+        if cls.mode == "no_free":
+            return ws.close(1008, "The Gemini API free tier is not available for this project. To use the Gemini API, please set up billing")
         if cls.mode == "old" and "gemini-4" in cls.setups[-1]["model"]:
             return ws.close(1008, "models/gemini-4-live-translate is not found for API version v1beta")
         ws.send(json.dumps({"setupComplete": {}}).encode())
@@ -232,7 +234,7 @@ class Test(unittest.TestCase):
         now = interp._now
         time.sleep(3)
         self.assertTrue(now.closed and not now.error)                                         # K10 이 조용하면 닫는다
-        for mode, want in (("key", "key"), ("quota", "quota")):
+        for mode, want in (("key", "key"), ("quota", "quota"), ("no_free", "no_free")):
             Google.mode = mode
             self.assertEqual(self.stream(12)[:2], (503, want))
         Google.mode, Google.script = "old", [("input", "Hi."), ("output", "안녕.")]
@@ -259,6 +261,25 @@ class Test(unittest.TestCase):
             c.heard(f" Number {i}.", i)
         c.told("열째.", 12)                                                                    # 많이 밀리면 최근 말로 건너뛴다
         self.assertEqual(c.view(12)[0], "Number 10.")
+
+        c = interp.Captions()                                                                  # 태국어는 점이 없다: 옮긴 말의 문장 끝에 맞춘다
+        c.heard("สวัสดีครับ", 0); c.told("안녕하세요.", 1); c.heard(" ไปสถานี", 1.2)
+        c.told(" 역에 가요.", 2)
+        self.assertEqual(c.view(2), ("ไปสถานี", "역에 가요."))
+        c = interp.Captions()
+        c.heard("안녕하세요. 역에 가요.", 0); c.told("สวัสดี", 1); c.told(" ไปสถานี", 1.5)
+        self.assertEqual(c.view(2), ("역에 가요.", "ไปสถานี"))
+
+    def test_letters(self):
+        self.assertEqual(interp.clusters("ไหนกำ"), ["ไห", "น", "กำ"])                          # 떼면 안 되는 글자
+        for text in ("สวัสดีครับ", "Xin lỗi ạ", "¿Dónde está?", "Où êtes-vous", "مرحبا 10", "नमस्ते", "Привет", "Өглөө", "សួស្តី", "請問"):
+            pen = interp.Pen(text, 24, True)
+            for part, f in pen.parts(text):                                                    # 글꼴에 없는 글자(빈 네모)가 없어야 한다
+                box = f.getmask("\uffff").getbbox()
+                for ch in part:
+                    if not ch.isspace() and not __import__("unicodedata").combining(ch):
+                        self.assertFalse(f.getmask(ch).getbbox() == box and bytes(f.getmask(ch)) == bytes(f.getmask("\uffff")), (text, ch))
+            self.assertLessEqual(max(pen.width(r) for r in interp.wrap(text * 6, pen, 224)), 224 + 24)
 
     def test_picture(self):
         self.assertEqual(set(interp.picture("", "")), {0})

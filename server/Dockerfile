@@ -1,6 +1,6 @@
 # 재간이 집. 저장소 맨 위 폴더에서 만든다(compose 가 알아서 한다).
 FROM python:3.12-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk fonts-noto-core libfribidi0 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY server/requirements.txt server/
 RUN pip install --no-cache-dir -r server/requirements.txt

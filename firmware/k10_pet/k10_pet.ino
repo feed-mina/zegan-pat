@@ -99,6 +99,7 @@ static void enterScreen(int id) {
   if (id == SCR_FACE) faceEnter();
   if (id == SCR_LYRICS) lyricsEnter();
   if (id == SCR_ARRIVAL) arrivalEnter();
+  if (id == SCR_INTERP) interpEnter();
   if (id == SCR_RECORDER) recorderEnter();
   if (id == SCR_CAMERA) cameraEnter();
   gDirty = true;
@@ -364,6 +365,7 @@ void loop() {
     if (gCur == SCR_FACE && gameWantsB()) faceActionB();   // 게임 중 B = 보
     else if (gCur == SCR_LYRICS && lyricsWantsB()) { lyricsActionB(); gDirty = true; }   // 가사 넘겨 보기 중 B = 위로
     else if (gCur == SCR_LYRICS && lyricsBusy()) { }        // 듣는 중에는 그대로
+    else if (gCur == SCR_INTERP && interpWantsB()) { interpActionB(); gDirty = true; }   // 말 고르기 목록 닫기
     else if (gCanSwitch) {
       if (gCur == SCR_LYRICS) musicLeftByButton();
       nextScreen();
@@ -376,7 +378,7 @@ void loop() {
     if (gCur == SCR_FACE) { faceHoldA(); gLastButtonAt = millis(); }
     else if (gCur == SCR_LYRICS && very) { lyricsActionHoldA(); gDirty = true; gLastButtonAt = millis(); }
     else if (gCur == SCR_CAMERA) { cameraHoldA(); gDirty = true; gLastButtonAt = millis(); }   // 카메라 화면: 연속 찍기 시작·멈춤
-    else if (gCur == SCR_INTERP) { interpHoldA(); gDirty = true; gLastButtonAt = millis(); }   // 통역 화면: 상대 말 바꾸기
+    else if (gCur == SCR_INTERP) { interpHoldA(); gDirty = true; gLastButtonAt = millis(); }   // 통역 화면: 상대 말 고르기
     else gPressA = true;
   }
   if (gPressA) {
