@@ -105,7 +105,7 @@ static void gameDraw() {
       }
     }
   }
-  k10.canvas->updateCanvas();
+  showCanvas();
 }
 
 static void gameStartRound() {

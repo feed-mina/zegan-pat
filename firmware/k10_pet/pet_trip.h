@@ -90,7 +90,15 @@ static bool routeActive(const TripRoute &r) {
 static bool recBusy();   // screen4_recorder.h 에 있다
 static bool netPaused() { return recBusy(); }
 
-static int httpGetJson(const String &url, JsonDocument &doc, int timeoutMs) {
+// 노래 묻기(screen6_lyrics.h)는 뒤에서 따로 돈다. 보안 연결 두 개가 겹치면 메모리가 모자랄 수 있어서, 끝나기를 잠깐 기다린다.
+static volatile uint8_t gAsk = 0;   // 0 = 쉼 · 1 = 묻는 중 · 2 = 대답이 와 있음
+static void netWaitAsk() {
+  unsigned long t0 = millis();
+  while (gAsk == 1 && millis() - t0 < 8000) delay(20);
+}
+
+static int httpGetJson(const String &url, JsonDocument &doc, int timeoutMs, bool fromAsk = false) {
+  if (!fromAsk) netWaitAsk();
   if (!gWifiOk && WiFi.status() != WL_CONNECTED) return -1;
   if (netPaused()) { Serial.println("[net] skip: recording"); return -3; }
   unsigned long t0 = millis();
