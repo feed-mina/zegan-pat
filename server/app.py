@@ -2,6 +2,7 @@
 
   대화    K10이 녹음(WAV)을 POST /talk 로 보낸다 → 받아쓰기 → 헤르메스에게 묻기 → 목소리 WAV
           오래 걸릴 수 있어서 바로 번호를 주고(202), K10이 GET /talk/<번호> 로 대답을 받아 간다.
+  통역    K10이 듣는 소리를 조금씩 POST /live 로 보내면 자막 그림을 돌려준다 (interp.py).
   사진첩  K10이 찍은 사진(BMP)을 POST /photo 로 보내면 JPG 로 바꿔 두고, 웹 화면(/)에서 암호를 넣고 본다.
 
 지키는 것
@@ -35,6 +36,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "pi5")]
+import interp  # noqa: E402  (실시간 통역 자막)
 import talk_server as voice  # noqa: E402  (받아쓰기 transcribe, 목소리 speak_to_wav)
 
 PORT = int(os.environ.get("PORT", "8080"))
@@ -45,7 +47,7 @@ HERMES_KEY = os.environ.get("HERMES_KEY", "")
 HERMES_WAIT = int(os.environ.get("HERMES_WAIT", "110"))            # 헤르메스 대답을 기다리는 시간(초)
 PHOTOS = Path(os.environ.get("DATA_DIR", "/data")) / "photos"
 MAX_PHOTOS = int(os.environ.get("MAX_PHOTOS", "2000"))
-MAX_AUDIO, MAX_PHOTO = 2 * 1024 * 1024, 1024 * 1024
+MAX_AUDIO, MAX_PHOTO, MAX_LIVE = 2 * 1024 * 1024, 1024 * 1024, 64 * 1024
 KST = dt.timezone(dt.timedelta(hours=9))
 JOB_KEEP = 300                                                      # 대답을 안 받아 가면 5분 뒤 지운다
 
@@ -83,7 +85,7 @@ class Limit:
             return True
 
 
-talk_limit, photo_limit, login_fails = Limit(12, 60), Limit(40, 60), Limit(5, 300)
+talk_limit, photo_limit, live_limit, login_fails = Limit(12, 60), Limit(40, 60), Limit(600, 60), Limit(5, 300)
 
 
 # ── 헤르메스 ──
@@ -291,7 +293,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         url = urlsplit(self.path)
         if url.path == "/health":
-            return self.json(200, {"ok": True, "hermes_set": bool(HERMES_URL and HERMES_KEY), "listening_ready": voice._whisper is not None})
+            return self.json(200, {"ok": True, "hermes_set": bool(HERMES_URL and HERMES_KEY), "listening_ready": voice._whisper is not None, "translate_set": bool(os.environ.get("GEMINI_KEY"))})
         if url.path.startswith("/talk/"):
             return self.talk_answer(url.path[6:], parse_qs(url.query))
         if url.path == "/":
@@ -322,8 +324,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(500, {"error": "failed"})
         self.send(200, job.wav, "audio/wav", X_Answer=quote(job.answer))
 
+    def live(self) -> None:
+        q = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+        data = self.body(MAX_LIVE)
+        if not data or len(data) % 2 or not interp.LANG.match(q.get("to", "")):
+            return self.json(400, {"error": "bad_sound"})
+        if not os.environ.get("GEMINI_KEY"):
+            return self.json(503, {"error": "no_key"})
+        now = interp.feed(data, q["to"], q.get("new") == "1")
+        if now.error:
+            log("통역 멈춤: " + now.error)
+            return self.json(503, {"error": now.error})
+        ver, (src, dst) = now.text()
+        head = {"X_Ver": str(ver), "X_Ready": "1" if now.ready else "0"}
+        if str(ver) == q.get("have", "0"):
+            return self.send(200, **head)
+        self.send(200, interp.picture(src, dst), "application/octet-stream", **head)
+
     def do_POST(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
+        if path == "/live":
+            if not self.is_pet() or not live_limit.ok("pet"):
+                self.close_connection = True
+                return self.json(429 if self.is_pet() else 401, {"error": "too_many" if self.is_pet() else "wrong_token"})
+            return self.live()
         if path in ("/talk", "/photo"):
             if not self.is_pet():
                 self.close_connection = True
