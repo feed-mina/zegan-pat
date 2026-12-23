@@ -54,9 +54,11 @@ static void testFakeTrip(int firstSec, int secondSec) {
   gCars[1] = TripCar();
   gCars[1].kind = 'T'; gCars[1].line = T("2호선", "LINE 2"); gCars[1].name = T("신도림행", "SINDORIM"); gCars[1].key = "2"; gCars[1].etaSec = secondSec;
   gTripError = "";
+  gTripMissing = "";
+  gTripKept = false;
   gTripMock = false;
   gTripLoading = false;
-  gTripAt = millis();
+  gTripAt = gTripDataAt = millis();
   gTripRoute = 0;
 }
 
