@@ -45,7 +45,7 @@
 
 | 설정 (`config.h`) | 기본값 | 뜻 |
 |---|---|---|
-| `SOUND_MODE_START` | 0 | 펫 반응 소리. 0 = 끄기 · 1 = 조용히 · 2 = 켜기 |
+| `PET_SOUND` | 0 | 펫 반응 소리. 0 = 끄기 · 1 = 조용히 · 2 = 켜기 |
 | `USE_SOUND_SCREEN` | 0 | 1 = 「소리」 설정 화면을 다시 넣는다 |
 | `ALARM_SOUND` | 2 | 알람 소리 크기. 1 = 조용히 · 2 = 크게 |
 
@@ -287,7 +287,7 @@ ffmpeg -framerate 3 -i burst001/%04d.bmp -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2"
 | 단계 | 무엇 | 바꾸는 곳 (`config.h`) |
 |---|---|---|
 | 1 | 재간이 얼굴 | 없음 |
-| 2 | **소리 3단계**: 끄기(소리 없음) · 조용히(짧게 한 번) · 켜기(두 번). **2026-12-20부터 기본은 끄기**(소리는 알람만). 밤에는 저절로 끔 | `SOUND_MODE_START`, `NIGHT_MUTE`, `NIGHT_START_HOUR`, `NIGHT_END_HOUR` |
+| 2 | **소리 3단계**: 끄기(소리 없음) · 조용히(짧게 한 번) · 켜기(두 번). **2026-12-20부터 기본은 끄기**(소리는 알람만). 밤에는 저절로 끔 | `PET_SOUND`, `NIGHT_MUTE`, `NIGHT_START_HOUR`, `NIGHT_END_HOUR` |
 | 3 | **나갈 준비** 화면: 큰 "나갈 시각", 남은 여유 막대, 다음 차 2대. 곧 나가야 하면 노란 **"지금 나가요!"** 화면 | `ARRIVAL_SOON_MIN` (기존 값) |
 | 4 | **알람**: 정한 시각에 어느 화면에 있든 알람 화면. A 끄기, B 5분 뒤. 60초 울린 뒤에는 불빛만, 5분 뒤 표정 화면으로 | `ALARMS`, `ALARM_AT_NIGHT`, `ALARM_SNOOZE_MIN`, `ALARM_RING_SEC` |
 

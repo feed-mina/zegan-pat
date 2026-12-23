@@ -356,7 +356,12 @@ static uint8_t gCamMark = 0;
 // 소리 3단계 (가이드: 켜기 · 조용히 · 끄기). K10에는 음량 명령이 없어서 소리 길이·횟수로 나눈다.
 //   0 끄기 = 소리 없음 (화면·불빛만) · 1 조용히 = 짧은 소리 한 번 · 2 켜기 = 두 번
 //   밤(NIGHT_START_HOUR~NIGHT_END_HOUR)에는 NIGHT_MUTE 가 1이면 끄기와 같다. 알람만 ALARM_AT_NIGHT 로 따로 정한다.
-static uint8_t gSoundMode = SOUND_MODE_START;
+// 설정 이름을 SOUND_MODE_START 에서 PET_SOUND 로 바꿨다. 예전 config.h 에는 SOUND_MODE_START 1(조용히)이 남아 있어서,
+// 소리를 끈 뒤에도 그 파일을 쓰면 버튼을 누를 때마다 "삐" 소리가 났다. 이제 예전 값은 보지 않는다.
+#ifndef PET_SOUND
+#define PET_SOUND 0
+#endif
+static uint8_t gSoundMode = PET_SOUND;
 static bool isNight();                  // pet_mood.h 에 있다
 static unsigned long gLastBeepAt = 0;   // 펫이 자기 소리에 반응하지 않게
 
