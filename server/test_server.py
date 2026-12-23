@@ -1,4 +1,5 @@
-"""재간이 집 시험. python3 -B server/test_server.py  (필요한 것: pillow. 받아쓰기·목소리·헤르메스는 가짜로 바꾼다)"""
+"""재간이 집 시험. python3 -B server/test_server.py  (필요한 것: pillow, websockets. 받아쓰기·목소리·헤르메스·구글은 가짜로 바꾼다)"""
+import base64
 import http.client
 import json
 import os
@@ -18,6 +19,7 @@ os.environ.update(PET_TOKEN="t" * 32, GALLERY_PASS="open-sesame", DATA_DIR=TMP.n
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app  # noqa: E402
 import connect_hermes as ch  # noqa: E402
+import interp  # noqa: E402
 
 
 class Hermes(BaseHTTPRequestHandler):
@@ -44,6 +46,35 @@ def serve(handler):
     s = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     return s.server_port
+
+
+class Google:
+    """가짜 구글 통역: 소리 0.2초마다 준비한 말을 한 조각씩 돌려준다."""
+    mode, setups, sound, keys, script = "ok", [], bytearray(), [], []
+
+    @classmethod
+    def talk(cls, ws):
+        cls.keys.append(ws.request.headers.get("x-goog-api-key"))
+        cls.setups.append(json.loads(ws.recv())["setup"])
+        if cls.mode == "key":
+            return ws.close(1007, "API key not valid. Please pass a valid API key.")
+        if cls.mode == "quota":
+            return ws.close(1011, "You exceeded your current quota, please check your plan")
+        if cls.mode == "old" and "gemini-4" in cls.setups[-1]["model"]:
+            return ws.close(1008, "models/gemini-4-live-translate is not found for API version v1beta")
+        ws.send(json.dumps({"setupComplete": {}}).encode())
+        n = 0
+        for m in ws:
+            a = json.loads(m)["realtimeInput"]["audio"]
+            assert a["mimeType"] == "audio/pcm;rate=16000"
+            cls.sound += base64.b64decode(a["data"])
+            n += 1
+            if n % 2 == 0 and cls.script:
+                k, t = cls.script.pop(0)
+                if k == "bye":
+                    ws.send(json.dumps({"goAway": {"timeLeft": "1s"}}))
+                else:
+                    ws.send(json.dumps({"serverContent": {k + "Transcription": {"text": t}, "modelTurn": {"parts": [{"inlineData": {"data": "AAAA"}}]}}}))
 
 
 def k10_bmp(w=240, h=320):
@@ -155,6 +186,85 @@ class Test(unittest.TestCase):
         self.assertEqual(self.ask("POST", "/delete", "../x", **me)[0], 404)
         self.assertEqual(self.ask("POST", "/delete", name, **me)[0], 200)
         self.assertEqual(json.loads(self.ask("GET", "/photos", Cookie=cookie)[1])["count"], 0)
+
+    def live(self, to="ko", have=0, new=0, size=6400):
+        code, body, h = self.ask("POST", f"/live?to={to}&have={have}&new={new}", b"\1\2" * (size // 2), **self.PET)
+        return code, body, h
+
+    def stream(self, times, to="ko", new=1):
+        seen, have, code = [], "0", 0
+        for i in range(times):
+            code, body, h = self.live(to, have, new if i == 0 else 0)
+            if code == 200 and body:
+                have = h["X-Ver"]
+                self.assertEqual(len(body), 240 * 224 // 4)
+                seen.append(interp._now.last)
+            elif code != 200:
+                return code, json.loads(body)["error"], seen
+            time.sleep(0.1)
+        return code, "", seen
+
+    def test_live(self):
+        from websockets.sync.server import serve as ws_serve
+        g = ws_serve(Google.talk, "127.0.0.1", 0)
+        threading.Thread(target=g.serve_forever, daemon=True).start()
+        interp.URL, interp.IDLE = f"ws://127.0.0.1:{g.socket.getsockname()[1]}", 1
+        self.assertEqual(self.ask("POST", "/live?to=ko", b"12")[0], 401)
+        os.environ.pop("GEMINI_KEY", None)
+        self.assertEqual(json.loads(self.live()[1])["error"], "no_key")
+        os.environ["GEMINI_KEY"] = "google-key"
+        self.assertEqual(self.live(to="../x")[0], 400)
+        self.assertEqual(self.live(size=70000)[0], 400)
+
+        Google.script = [("input", "Good"), ("input", " morning."), ("output", "좋은"), ("output", " 아침이에요."), ("bye", ""), ("input", "How are you?"), ("output", "잘 지내세요?")]
+        code, err, seen = self.stream(40)
+        self.assertEqual((code, err), (200, ""))
+        self.assertIn(("Good morning.", "좋은 아침이에요."), seen)
+        self.assertEqual(seen[-1], ("How are you?", "잘 지내세요?"))
+        s = Google.setups[0]
+        self.assertEqual((s["model"], s["generationConfig"]["translationConfig"]["targetLanguageCode"], s["outputAudioTranscription"]), ("models/gemini-4-live-translate", "ko", {}))
+        self.assertEqual((len(Google.setups), set(Google.keys)), (2, {"google-key"}))       # 구글이 끊는다고 하면 저절로 다시 잇는다
+        self.assertEqual(bytes(Google.sound[:4]), b"\1\2\1\2")
+
+        Google.script = [("input", "안녕하세요."), ("output", "Hello.")]                       # 버튼: 반대 방향
+        self.assertEqual(self.stream(12, "en")[2][-1], ("안녕하세요.", "Hello."))
+        self.assertEqual(Google.setups[-1]["generationConfig"]["translationConfig"]["targetLanguageCode"], "en")
+        now = interp._now
+        time.sleep(3)
+        self.assertTrue(now.closed and not now.error)                                         # K10 이 조용하면 닫는다
+        for mode, want in (("key", "key"), ("quota", "quota")):
+            Google.mode = mode
+            self.assertEqual(self.stream(12)[:2], (503, want))
+        Google.mode, Google.script = "old", [("input", "Hi."), ("output", "안녕.")]
+        self.assertEqual(self.stream(15)[2][-1], ("Hi.", "안녕."))                             # 새 이름이 없으면 예전 이름으로
+        interp._now.close()
+
+    def test_captions(self):
+        c = interp.Captions()
+        c.heard("It costs 3.", 0); c.heard("5 dollars.", 0.1); c.told("3.", 1); c.told("5달러예요.", 1.1)
+        self.assertEqual(c.view(1.2), ("It costs 3.5 dollars.", "3.5달러예요."))
+        c.heard(" Mr. Kim is here. Next one", 1.3)                                            # 읽을 시간을 준 뒤 다음 문장으로
+        self.assertEqual(c.view(2)[1], "3.5달러예요.")
+        self.assertEqual(c.view(4), ("Mr. Kim is here.", ""))
+        c.told("김 씨가 왔어요.", 4); c.told(" 다음", 4.2)
+        self.assertEqual(c.view(4.3), ("Next one", "다음"))
+        c = interp.Captions()                                                                  # 한 문장이 두 문장으로 옮겨져도 한 쌍에 둔다
+        c.heard("こんにちは、元気ですか。", 0); c.told("안녕하세요.", 1); c.told("잘 지내세요?", 1.2)
+        self.assertEqual(c.view(1.3), ("こんにちは、元気ですか。", "안녕하세요. 잘 지내세요?"))
+        c.heard("はい。いいえ。", 9)                                                             # 쉬었다가 말하면 새로 짝을 맞춘다
+        c.told("네.", 10)
+        self.assertEqual(c.view(10), ("はい。", "네."))
+        c = interp.Captions()
+        for i in range(12):
+            c.heard(f" Number {i}.", i)
+        c.told("열째.", 12)                                                                    # 많이 밀리면 최근 말로 건너뛴다
+        self.assertEqual(c.view(12)[0], "Number 10.")
+
+    def test_picture(self):
+        self.assertEqual(set(interp.picture("", "")), {0})
+        long = "This is a very long sentence that keeps going " * 8
+        for src, dst in (("明日は雨です。", "내일은 비가 와요."), (long, "아주 긴 문장입니다 " * 30), ("你好", "x" * 300)):
+            self.assertEqual(len(interp.picture(src, dst)), 13440)
 
     def test_tidy(self):
         long = "이것은 아주 긴 대답이에요. " * 30

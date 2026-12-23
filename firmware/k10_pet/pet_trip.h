@@ -88,13 +88,15 @@ static bool routeActive(const TripRoute &r) {
 // 녹음(마이크 → 메모리 카드)과 보안 연결은 둘 다 메모리를 많이 써서, 겹치면 화면이 오래 멈추거나 저장이 실패할 수 있다.
 // 쉬는 동안 도착 화면은 받아 둔 정보를 보여 주고, 나갈 시각 알림과 가사 묻기도 녹음이 끝난 뒤에 다시 한다.
 static bool recBusy();   // screen4_recorder.h 에 있다
-static bool netPaused() { return recBusy(); }
+static bool interpBusy();      // screen9_interp.h 에 있다: 통역 중에도 다른 것을 받지 않는다
+static bool interpClosing();   // 통역을 껐지만 보내던 연결이 아직 안 닫혔다
+static bool netPaused() { return recBusy() || interpBusy(); }
 
 // 노래 묻기(screen6_lyrics.h)는 뒤에서 따로 돈다. 보안 연결 두 개가 겹치면 메모리가 모자랄 수 있어서, 끝나기를 잠깐 기다린다.
 static volatile uint8_t gAsk = 0;   // 0 = 쉼 · 1 = 묻는 중 · 2 = 대답이 와 있음
 static void netWaitAsk() {
   unsigned long t0 = millis();
-  while (gAsk == 1 && millis() - t0 < 8000) delay(20);
+  while ((gAsk == 1 || interpClosing()) && millis() - t0 < 8000) delay(20);
 }
 
 static int httpGetJson(const String &url, JsonDocument &doc, int timeoutMs, bool fromAsk = false) {
