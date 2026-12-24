@@ -102,6 +102,10 @@ static void arrivalDraw() {
       textCenter(gTripError, 136, C_ORANGE, 24);
     } else {
       textCenter(gTripError, 120, C_ORANGE, 24);
+      if (gTripNoServer) {   // 어느 서버를 찾아갔는지: "zegan-alerts.서버이름" 에서 서버 이름만
+        String host = zeganUrl();
+        textCenter(host.substring(host.indexOf('.') + 1), 150, C_MUTED, 16);
+      }
     }
     textCenter(tripPlace(r), 176, C_NIGHT, 16);   // 엉뚱한 곳을 보고 있지 않은지 알 수 있게
     textCenter(gRouteN > 1 ? T("A: 다음 구간", "A: NEXT ROUTE") : T("A: 다시 받기", "A: TRY AGAIN"), 268, C_MUTED, 16);

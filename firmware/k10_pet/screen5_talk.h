@@ -47,7 +47,7 @@ static void talkDraw() {
       for (int i = 0; i < n; i++) textCenter(rows[i], 110 + i * 24, C_AMBER, 16);
       if (gTalkShowUrl) {        // 서버에 못 닿았을 때: 어느 주소로 갔는지 보여 준다 (secrets.h 의 PI_URL)
         textCenter(T("찾아간 주소", "TRIED"), 176, C_GREY, 16);
-        n = lyrWrap(String(PI_URL), rows, 3);
+        n = lyrWrap(petHomeUrl(), rows, 3);
         for (int i = 0; i < n; i++) textCenter(rows[i], 198 + i * 20, C_WHITE, 16);
       }
       textCenter(T("A: 다시 말하기", "A: TRY AGAIN"), 268, C_GREY, 16);
@@ -111,7 +111,7 @@ static bool talkSaveReply(HTTPClient &http) {
 static bool homeSet() { return String(PI_URL).startsWith("http") && String(PI_URL).indexOf("라즈베리파이") < 0; }
 
 static void homeBegin(HTTPClient &http, WiFiClientSecure &safe, const String &path, int timeoutMs) {
-  String url = String(PI_URL) + path;
+  String url = petHomeUrl() + path;
   if (url.startsWith("https:")) {
     safe.setInsecure();   // 다른 서버 요청과 같은 방식. 내 서버 주소만 쓴다
     safe.setHandshakeTimeout(15);

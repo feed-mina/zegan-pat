@@ -301,7 +301,7 @@ static char gAskHave[20] = "";          // 이미 아는 곡 (서버가 가사�
 
 static void askWork() {
   JsonDocument doc;
-  int code = httpGetJson(String(ZEGAN_URL) + "/api/pet/music?have=" + urlEncode(gAskHave), doc, 4000, true);
+  int code = httpGetJson(zeganUrl() + "/api/pet/music?have=" + urlEncode(gAskHave), doc, 4000, true);
   gAns.code = code;
   gAns.at = millis();
   gAns.posMs = (long)(doc["posMs"] | 0);
@@ -331,7 +331,7 @@ static bool askStart(const String &have, bool mustAnswer) {
 // 새 곡: 가사를 통째로 받는다 (이때만 화면이 잠깐 멈춘다). 받았으면 true
 static bool lyricsFetchSong() {
   JsonDocument doc;
-  int code = httpGetJson(String(ZEGAN_URL) + "/api/pet/music?have=", doc, 5000);
+  int code = httpGetJson(zeganUrl() + "/api/pet/music?have=", doc, 5000);
   String id = (const char *)(doc["id"] | "");
   if (code != 200 || id.length() == 0) return false;
   gLyrPhoneId = id;
@@ -443,7 +443,7 @@ static void lyricsActionHoldA() {
   client.setInsecure();
   client.setHandshakeTimeout(15);   // 보안 연결은 15초까지만 기다린다 (기본 2분)
   HTTPClient http;
-  http.begin(client, String(ZEGAN_URL) + "/api/pet/recognize");
+  http.begin(client, zeganUrl() + "/api/pet/recognize");
   http.setTimeout(30000);
   http.addHeader("Content-Type", "audio/wav");
   if (strlen(ZEGAN_PASS) > 0) http.addHeader("x-live-pass", ZEGAN_PASS);

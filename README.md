@@ -503,23 +503,36 @@ cd zegan-pat/pi5 && ./run.sh
 | 가사 큐브의 영어 단어 | 노래가 안 올 때 띄우던 시험용 단어 | 뺐다. 유튜브 뮤직과 이어졌는지, 무엇을 하면 되는지 보여 준다 |
 
 - 온도가 방보다 높게 나오던 것: 판이 스스로 뜨거워져서다. `TEMP_FIX_C`(기본 5.0도)만큼 빼고 습도도 맞춰 고친다. 5.0 은 [다른 K10 사용자의 측정](https://www.dfrobot.com/forum/topic/384786)에서 가져온 값이라 10분 켜 둔 뒤 온도계와 비교해 맞춘다.
-- 서버 고치기: `cd ~/zegan-pat && git fetch origin && git checkout main && git pull && sh server/install.sh` (받아쓰기까지 스스로 시험한다)
+- 서버 고치기: `cd ~/zegan-home && git fetch origin main && git checkout -B main FETCH_HEAD && sh server/install.sh` (받아쓰기까지 스스로 시험한다)
 - 버스와 전철을 같이 보려면 config.h 의 `ARRIVAL_MORE` 에 구간을 더 적는다.
 - K10 공식 묶음(DFRobot/framework-arduinounihiker)과 진짜 컴파일러로 빌드까지 했다. **실제 K10·마이크·유튜브 뮤직·구글로는 돌려 보지 않았다.**
+
+### 서버를 옮겼을 때 (2026-12-24: srv1869569 → srv2260120)
+
+옛 서버가 멈추면 도착·가사·대화·통역이 모두 "서버를 못 찾았어요"(전에는 `서버 오류 -1`)가 된다. **새 서버** 터미널에서 한 줄을 실행한다.
+
+```bash
+[ -d ~/zegan-home ] || git clone https://github.com/feed-mina/zegan-pat.git ~/zegan-home; cd ~/zegan-home && git fetch origin main && git checkout -B main FETCH_HEAD && sh server/move.sh
+```
+
+- 버스·전철 서버와 재간이 집의 주소를 새 서버 것으로 바꾸고, https 로 열리는지까지 본다. 고치는 `.env` 는 옆에 `.env.before-move` 로 사본을 남긴다.
+- 옮겨 온 재간이 집 설정이 있으면 이어 쓴다. 없으면 새로 만들고, 화면에 나온 `PET_TOKEN` 을 `secrets.h` 에 다시 적는다.
+- 보드는 새 프로그램만 올리면 된다. 설정 파일에 옛 주소가 남아 있어도 새 서버로 간다(`movedUrl`).
+- 폰 앱에도 주소가 들어 있어서 새 앱을 만들어 다시 깔아야 한다. ODsay 길찾기는 새 서버 IP 를 등록해야 한다.
 
 ### 재간이 집: 헤르메스와 대화 + 웹 사진첩 (`server/`)
 
 라즈베리파이 대신 호스팅어 같은 내 서버에 올린다. 재간이에게 말하면 헤르메스가 대답하고, 찍은 사진은 웹에서 바로 본다. 메모리 카드와 와이파이가 필요하다.
 
 ```bash
-git clone https://github.com/feed-mina/zegan-pat.git ~/zegan-pat
-sh ~/zegan-pat/server/install.sh
+git clone https://github.com/feed-mina/zegan-pat.git ~/zegan-home
+sh ~/zegan-home/server/install.sh
 ```
 
 - 끝나면 사진첩 주소와 암호, `secrets.h` 에 적을 두 줄(`PI_URL`, `PET_TOKEN`)을 보여 준다. 다시 보려면 한 번 더 실행한다.
 - **헤르메스에서 바꾸는 것:** `.env` 에 서버 안쪽 창구(`API_SERVER_*`)를 켜고, `config.yaml` 에 그 창구용 도구를 `[web, memory, todo]` 로 정한다. 서버 명령을 실행하거나 파일을 고치는 도구는 주지 않는다. 바꾸기 전 파일은 `.before-jaegan` 으로 남는다. 헤르메스가 한 번 다시 켜진다.
 - 헤르메스 창구는 인터넷에 열리지 않는다. 재간이 집만 도커 안쪽 길로 말을 건다. 이미 밖으로 열려 있으면 설치가 멈춘다.
-- 되돌리기: `sh ~/zegan-pat/server/disconnect-hermes.sh` (여기서 바꾼 줄만 되돌리고 사진은 남긴다)
+- 되돌리기: `sh ~/zegan-home/server/disconnect-hermes.sh` (여기서 바꾼 줄만 되돌리고 사진은 남긴다)
 - **사진:** 카메라 화면에서 A를 짧게 눌러 찍은 사진만 올린다. 연속 찍기는 카드에만 남는다. 올리지 않으려면 `PHOTO_UPLOAD 0`. 크기는 240×320 이다. 2000장이 차면 더 받지 않는다.
 - **대화:** 하루 동안은 앞 이야기를 이어 간다. 들은 말과 대답은 재간이 집의 기록에 남지 않는다(헤르메스 자신의 대화 기록에는 남는다). 받아쓰기는 내 서버에서 하고, 대답 글은 목소리로 바꾸려고 마이크로소프트 목소리 서비스(edge-tts)로 나간다.
 - K10 은 서버 인증서를 확인하지 않는다(다른 서버 요청과 같다). 믿을 수 있는 와이파이에서 쓴다.
@@ -530,7 +543,7 @@ sh ~/zegan-pat/server/install.sh
 상대가 말하는 동안 재간이 화면에 **들은 말 한 문장(위)과 옮긴 말 한 문장(아래)** 이 뜬다. 재간이 집을 올린 다음에 켠다.
 
 1. [구글 AI 스튜디오](https://aistudio.google.com/apikey)에서 열쇠를 만든다. 결제 등급 칸에 **「무료 등급」** 이 보이는 프로젝트의 열쇠를 쓴다. 새로 만든 프로젝트는 구글이 무료를 막아 두기도 한다(노란 경고가 뜬다). 그러면 예전에 만든 무료 프로젝트의 열쇠를 쓴다.
-2. 서버에서 `sh ~/zegan-pat/server/translate.sh` 를 실행하고 열쇠를 붙여 넣는다(화면에는 안 보인다). 한국어 한마디를 영어로 옮겨 보고 결과를 알려 준다.
+2. 서버에서 `sh ~/zegan-home/server/translate.sh` 를 실행하고 열쇠를 붙여 넣는다(화면에는 안 보인다). 한국어 한마디를 영어로 옮겨 보고 결과를 알려 준다.
 3. 재간이의 「통역」 화면에서 A 를 누른다.
 
 - **소리가 가는 길:** 파란 불이 켜진 동안 듣는 소리가 내 서버를 거쳐 구글로 간다. 무료로 쓰면 구글이 그 내용을 서비스 개선에 쓸 수 있다. 다른 사람과 이야기할 때는 먼저 알린다. 내 서버에는 소리도 글도 남기지 않는다.
