@@ -174,7 +174,7 @@ static void loadServerPlans() {
   gPlansAt = millis();
   if (!USE_SERVER_PLANS || strlen(ZEGAN_PASS) == 0) return;
   JsonDocument doc;
-  int code = httpGetJson(String(ZEGAN_URL) + "/api/live/alert", doc, 6000);
+  int code = httpGetJson(zeganUrl() + "/api/live/alert", doc, 6000);
   if (code != 200) { Serial.printf("[trip] plans %d\n", code); return; }
   gRouteN = gRouteOwn;   // config 구간은 남기고 서버 구간만 새로
   int n = 0;
@@ -219,6 +219,7 @@ struct TripCar {
 static TripCar gCars[3];
 static int gCarN = 0;
 static String gTripError = "";
+static bool gTripNoServer = false;     // 서버에 아예 못 닿았다 (주소가 틀렸거나 서버가 꺼짐)
 static String gTripMissing = "";      // 고른 노선이 도착 정보에 없을 때 그 이름 ("6502번"). 이때 gTripError 는 "아직 없음"
 static bool gTripMock = false;
 static bool gTripLoading = false;
@@ -276,6 +277,7 @@ static String tripKeyName(const TripRoute &r) {
 static void tripFetch(int timeoutMs = 10000) {
   gTripLoading = false;
   gTripError = "";
+  gTripNoServer = false;
   gTripMissing = "";
   if (gRouteN == 0) tripSetup();
   const TripRoute &r = gRoutes[gRouteCur];
@@ -287,7 +289,7 @@ static void tripFetch(int timeoutMs = 10000) {
     return;
   }
 
-  String url = String(ZEGAN_URL) + "/api/live/arrivals?type=" + r.type +
+  String url = zeganUrl() + "/api/live/arrivals?type=" + r.type +
                (r.type == "subway" ? "&station=" : "&stop=") + urlEncode(r.target.c_str());
   JsonDocument doc;
   int code = httpGetJson(url, doc, timeoutMs);
@@ -298,7 +300,8 @@ static void tripFetch(int timeoutMs = 10000) {
     if (code != 401 && tripKeepLast(r)) return;
     gCarN = 0;
     gTripKept = false;
-    gTripError = code == 401 ? T("암호가 틀려요", "WRONG PASSCODE") : code == -2 ? T("정보가 이상해요", "BAD DATA") : T("서버 오류 ", "SERVER ") + String(code);
+    gTripNoServer = code < 0 && code != -2;
+    gTripError = gTripNoServer ? T("서버를 못 찾았어요", "SERVER NOT FOUND") : code == 401 ? T("암호가 틀려요", "WRONG PASSCODE") : code == -2 ? T("정보가 이상해요", "BAD DATA") : T("서버 오류 ", "SERVER ") + String(code);
     return;
   }
   gCarN = 0;

@@ -82,7 +82,7 @@
 //    구간 = 타는 곳 + 걷는 시간 + 탈 노선 + 알림 시간대. 폰 웹의 「구간」과 같은 뜻이다.
 //    서버에 텔레그램 「지금 출발」 알림을 켜 두었으면(ZEGAN_PASS 필요) 그 구간들도 함께 쓴다.
 // ---------------------------------------------------------------------
-#define ZEGAN_URL       "https://zegan-alerts.srv1869569.hstgr.cloud"
+#define ZEGAN_URL       "https://zegan-alerts.srv2260120.hstgr.cloud"
 #define ARRIVAL_TYPE    "subway"      // subway(전철) · gbus(경기 버스) · sbus(서울 버스)
 #define ARRIVAL_ID      "강남"         // subway: 역 이름 / gbus: 정류소 ID 숫자 / sbus: 정류소 번호 5자리
 #define ARRIVAL_LABEL   "TO HOME"     // 화면 맨 위에 뜰 이름 (영어·숫자만 보인다)

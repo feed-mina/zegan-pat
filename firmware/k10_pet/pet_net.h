@@ -86,6 +86,16 @@ static void wifiTick() {
   wifiNextIfLate();
 }
 
+// 서버 이사 (2026-12-24): 옛 서버 srv1869569 는 만료되어 없어졌다. 설정 파일에 옛 주소가 남아 있어도 새 서버로 간다.
+// 옛 이름은 나중에 다른 사람 서버가 될 수도 있어서, 암호가 그쪽으로 가지 않게 하는 뜻도 있다.
+static String movedUrl(const char *url) {
+  String s = url;
+  s.replace("srv1869569.hstgr.cloud", "srv2260120.hstgr.cloud");
+  return s;
+}
+static String zeganUrl() { return movedUrl(ZEGAN_URL); }   // 도착 정보 · 유튜브 뮤직
+static String petHomeUrl() { return movedUrl(PI_URL); }    // 대화 · 사진첩 · 통역
+
 // 역 이름 같은 한글을 주소에 넣을 수 있는 글자(%EA%B0%95...)로 바꾼다.
 static String urlEncode(const char *s) {
   String out;
