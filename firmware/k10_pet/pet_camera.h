@@ -21,6 +21,10 @@
 AIRecognition ai;
 #endif
 
+// 카메라가 주는 그림의 크기. K10 은 세로로 선 240x320 이다 (공식 카메라 라이브러리의 크기표에서 확인, 2026-12-24).
+// 전에는 config.h 의 CAM_FRAME_W 320 · CAM_FRAME_H 240 을 써서, 얼굴이 가운데 있어도 옆을 봤다. 옛 config.h 에 남아 있어도 이제 쓰지 않는다.
+static const int CAM_PIC_W = 240, CAM_PIC_H = 320;
+
 enum CamMode { CAM_OFF = 0, CAM_MOVE, CAM_FACE, CAM_CAT, CAM_QR };
 
 // 한 번 살펴본 결과
@@ -203,8 +207,8 @@ static bool camPoll(bool asleep, bool wantGreet, unsigned long now, CamSeen &see
     case CAM_FACE:
       seen.face = ai.isDetectContent(AIRecognition::Face);
       if (seen.face) {
-        seen.lookX = camLookFrom(ai.getFaceData(AIRecognition::CenterX), CAM_FRAME_W, CAM_MIRROR);
-        seen.lookY = camLookFrom(ai.getFaceData(AIRecognition::CenterY), CAM_FRAME_H, false) / 2;
+        seen.lookX = camLookFrom(ai.getFaceData(AIRecognition::CenterX), CAM_PIC_W, CAM_MIRROR);
+        seen.lookY = camLookFrom(ai.getFaceData(AIRecognition::CenterY), CAM_PIC_H, false) / 2;
         if (gEnrollUntil) break;
         if (gRecogWaiting && ai.isRecognized()) {
           int id = ai.getRecognitionID();

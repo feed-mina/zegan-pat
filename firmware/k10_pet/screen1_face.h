@@ -70,6 +70,35 @@ static unsigned long gIdleAt = 0, gIdleGap = 10000, gIdleLen = 0;
 static unsigned long gShiverAt = 0;
 static bool gShiverLeft = false;
 
+#if PET_DOLL
+// ---------------------------------------------------------------------
+// 도트 인형의 움직임 (2026-12-24 민아님 결정: "고개 갸웃" + "알아보고 인사")
+//   고개 갸웃: 얼굴이 확실히 옮겨 갔을 때만(한 단계 넘게) 눈을 한 번 깜빡이며 고개를 기울인다. 조금 흔들리는 것은 무시한다
+//   인사: 카메라에 얼굴이 새로 보이면 깜짝 놀랐다가 손을 흔든다 (HELLO_AGAIN_SEC 초에 한 번)
+//   온몸 동작: 쓰다듬으면 살랑살랑, 기분이 최고가 되면 폴짝
+// ---------------------------------------------------------------------
+#ifndef HELLO_AGAIN_SEC
+#define HELLO_AGAIN_SEC 60
+#endif
+static const unsigned long POSE_FRAME_MS = 110, LEAN_STEP_MS = 100, LEAN_HOLD_MS = 500, HELLO_WOW_MS = 400, BREATH_MS = 1100;
+static uint8_t gPose = POSE_NONE, gPoseShown = 0;
+static unsigned long gPoseAt = 0, gPoseLen = 0;
+static unsigned long gWowUntil = 0;       // 인사하기 직전 깜짝 놀란 동안
+static int gLean = 0, gLeanTo = 0;        // 지금 고개 · 얼굴이 있는 쪽 고개 (−2 ~ 2)
+static unsigned long gLeanAt = 0, gLeanHoldUntil = 0, gLeanBlinkUntil = 0;
+static unsigned long gFaceSeenAt = 0, gHelloAt = 0;
+static bool gBreath = false, gEarUp = false, gJoyDue = false, gShiverOn = false;
+static unsigned long gBreathAt = 0;
+
+static void dollPlay(uint8_t pose, unsigned long ms, unsigned long after = 0) {
+  gPose = pose;
+  gPoseShown = 0;
+  gPoseAt = millis() + after;
+  gPoseLen = ms;
+  gWowUntil = after ? gPoseAt : 0;
+}
+#endif
+
 // 큰 이벤트
 static Extra gEvent = EX_NONE;
 static unsigned long gEventStart = 0, gEventLen = 0, gEventFrameAt = 0;
@@ -195,6 +224,20 @@ static Look buildLook() {
   // 얼굴 따라보기: 딴짓·반응·이벤트가 없을 때만 눈이 얼굴 쪽을 본다
   if (gCamLook && gIdle == IDLE_NONE && !gReactUntil && gEvent == EX_NONE && L.face != F_SLEEPY && L.face != F_DIZZY) { L.dx = gCamDx; L.dy = gCamDy; }
   if (gRoom == ROOM_COLD && !L.dimmed && L.face != F_SLEEPY && gEvent == EX_NONE) L.dx += gShiverLeft ? -2 : 2;
+#if PET_DOLL
+  if (gWowUntil && now < gWowUntil) {
+    L.face = F_SURPRISED;
+    L.ear = (now / POSE_FRAME_MS) % 2;
+  } else if (gPose != POSE_NONE && gEvent == EX_NONE) {
+    L.pose = gPose;
+    L.poseFrame = gPoseShown;
+  }
+  L.lean = gLean;
+  L.breath = gBreath;
+  if (gLeanBlinkUntil && now < gLeanBlinkUntil && L.face == F_CURIOUS && !gReactUntil) L.closed = true;
+  if (gBlinking && gEarUp) L.ear = 1;
+  if (gShiverOn) L.shake = gShiverLeft ? -2 : 2;
+#endif
 
   unsigned long t = now - gEventStart;
   if (gEvent == EX_BUG) {
@@ -203,10 +246,13 @@ static Look buildLook() {
     L.bugY = 70 + (int)(10 * sinf(t / 180.0f));
     L.dx = clampInt((L.bugX - 120) / 8, -12, 12);
     L.dy = -6;
+    L.lean = clampInt((L.bugX - 120) / 45, -2, 2);
   } else if (gEvent == EX_NOD) {
     L.dy = ((t / 500) % 2) ? 10 : 0;      // 꾸벅꾸벅
   } else if (gEvent == EX_HUM) {
     L.noteY = 78 - (int)((t / 300) % 3) * 6;   // 음표가 통통
+    L.pose = POSE_SWAY;                        // 도트 인형은 살랑살랑 (병아리는 안 쓴다)
+    L.poseFrame = (t / 300) % 8;
   } else if (gEvent == EX_TALK) {
     L.bubble = gBubble;
   } else if (gEvent == EX_RUN) {
@@ -274,7 +320,69 @@ static void startReaction(Face f, unsigned long ms, const char *caption, uint32_
   cancelEvent();
   resetBlinkIdle(now);
   noteInput(now);
+#if PET_DOLL
+  if (f == F_HAPPY) dollPlay(POSE_SWAY, ms < 1760 ? ms : 1760);   // 좋으면 살랑살랑
+  else { gPose = POSE_NONE; gWowUntil = 0; }
+#endif
 }
+
+#if PET_DOLL
+// 카메라에 얼굴이 새로 보였다: 깜짝 → 손 흔들기
+static void dollHello(unsigned long now) {
+  gHelloAt = now;
+  startReaction(F_CURIOUS, HELLO_WOW_MS + 16 * POSE_FRAME_MS, T("안녕! 나 여기 있어", "HELLO"), C_PINK);
+  dollPlay(POSE_WAVE, 16 * POSE_FRAME_MS, HELLO_WOW_MS);
+}
+
+// 카메라를 살필 때마다: 얼굴이 어느 쪽에 있나. dx = 얼굴 쪽 (−12 ~ 12)
+static void dollFace(bool seen, int dx, unsigned long now) {
+  if (!seen) {
+    if (gLeanTo && now - gFaceSeenAt >= 1500) gLeanTo = 0;      // 잠깐 놓친 것은 기다려 준다
+    return;
+  }
+  gFaceSeenAt = now;
+  if (now < gLeanHoldUntil || abs(dx - 3 * gLeanTo) < 3) return;
+  int to = clampInt((int)lroundf(dx / 3.0f), -2, 2);
+  if (to == gLeanTo) return;
+  gLeanTo = to;
+  gLeanHoldUntil = now + LEAN_HOLD_MS;
+}
+
+// 인형을 움직인다. 다시 그려야 하면 true
+static bool dollTick(unsigned long now) {
+  bool need = false;
+  if (gWowUntil && now >= gWowUntil) { gWowUntil = 0; need = true; }
+  if (gPose != POSE_NONE && now >= gPoseAt) {
+    unsigned long t = now - gPoseAt;
+    uint8_t f = t / POSE_FRAME_MS;
+    if (t >= gPoseLen) { gPose = POSE_NONE; need = true; }
+    else if (f != gPoseShown) { gPoseShown = f; need = true; }
+  }
+  bool calm = !gReactUntil && gEvent == EX_NONE && gPose == POSE_NONE;
+  if (gJoyDue && calm) {                                        // 기분이 최고가 됐다
+    gJoyDue = false;
+    if (gBase == F_HAPPY) { dollPlay(POSE_JUMP, 16 * POSE_FRAME_MS); return true; }
+  }
+  // 고개: 한 번에 한 단계씩
+  int goal = 0;
+  if (gReactUntil) goal = gReactDx < 0 ? -2 : gReactDx > 0 ? 2 : 0;
+  else if (calm && gBase != F_SLEEPY && gBase != F_DIZZY) goal = gCamLook || gLeanTo ? gLeanTo : gIdle == IDLE_LOOK_LEFT ? -2 : gIdle == IDLE_LOOK_RIGHT ? 2 : 0;
+  if (gLean != goal && now - gLeanAt >= LEAN_STEP_MS) {
+    if (!gLeanBlinkUntil) gLeanBlinkUntil = now + 2 * LEAN_STEP_MS;
+    gLeanAt = now;
+    gLean += gLean < goal ? 1 : -1;
+    need = true;
+  }
+  if (gLean == goal && gLeanBlinkUntil && now >= gLeanBlinkUntil) { gLeanBlinkUntil = 0; need = true; }
+  // 숨쉬기: 깨어 있고 녹음 중이 아닐 때만
+  if (calm && !gPetAsleep && gBase != F_SLEEPY && !gLedRec && now - gBreathAt >= BREATH_MS) {
+    gBreathAt = now;
+    gBreath = !gBreath;
+    need = true;
+  }
+  return need;
+}
+#endif
 
 // 자던 펫이 깼다: 오래 안 만졌으면 "보고 싶었어", 아침·저녁 첫 만남이면 인사, 아니면 "안녕! 깼어"
 static void wakeUp(unsigned long now) {
@@ -417,6 +525,9 @@ static int updateBlinkIdle(unsigned long now) {
     if (!gBlinking && now - gBlinkAt >= gBlinkGap) {
       gBlinking = true;
       gBlinkAt = now;
+#if PET_DOLL
+      gEarUp = random(0, 4) == 0;            // 가끔 귀도 쫑긋
+#endif
       return 1;
     }
     if (gBlinking && now - gBlinkAt >= BLINK_MS) {
@@ -448,6 +559,9 @@ static void faceEnter() {
   noteInput(now);
   resetBlinkIdle(now);
   cancelEvent();
+#if PET_DOLL
+  gPose = POSE_NONE; gWowUntil = 0; gLean = gLeanTo = 0; gJoyDue = false;
+#endif
   gBase = decideBase();
 }
 
@@ -522,8 +636,15 @@ static bool faceTick() {
         int dx = seen.face ? seen.lookX : 0, dy = seen.face ? seen.lookY : 0;
         if (seen.face != gCamLook || abs(dx - gCamDx) >= 3 || abs(dy - gCamDy) >= 3) {
           gCamLook = seen.face; gCamDx = dx; gCamDy = dy;
-          needEyes = true;
+          needEyes = !PET_DOLL;               // 인형은 고개가 바뀔 때만 다시 그린다 (dollTick)
         }
+#if PET_DOLL
+        dollFace(seen.face, dx, now);
+        if (seen.face && !asleep && !gReactUntil && gEvent == EX_NONE && gPosture != POSTURE_UPSIDE_DOWN && (gHelloAt == 0 || now - gHelloAt >= HELLO_AGAIN_SEC * 1000UL)) {
+          dollHello(now);
+          needFace = true;
+        }
+#endif
       } else if (gCamLook) {
         gCamLook = false;
         needEyes = true;
@@ -555,6 +676,9 @@ static bool faceTick() {
       if (seen.qr.length()) { faceOnQr(seen.qr, now); needFace = true; }
     }
     if (gCam == CAM_OFF && gCamLook) { gCamLook = false; needEyes = true; }   // 카메라가 꺼지면 눈을 가운데로
+#if PET_DOLL
+    if (gCam != CAM_FACE) dollFace(false, 0, now);
+#endif
     gSawFace = gOwnerUntil != 0 && now < gOwnerUntil;
     // 카메라 점: 얼굴이 보이는지 눈으로 확인할 수 있게 맨 위 가운데에 색 점을 찍는다
     uint8_t mark = (!gCamReady || gCam == CAM_OFF) ? 0 : gSawFace ? 3 : gCamLook ? 2 : 1;
@@ -578,6 +702,9 @@ static bool faceTick() {
     gPetAsleep = gNap || lyingSleeps();
     Face b = decideBase();
     if (b != gBase) {
+#if PET_DOLL
+      gJoyDue = b == F_HAPPY && !gSawFace;     // 기분이 최고가 되면 폴짝 (아는 얼굴을 본 것은 인사로 충분하다)
+#endif
       gBase = b;
       if (!(gBase == F_CURIOUS || gBase == F_HAPPY) && !gBaseFromEnergy) cancelEvent();
       resetBlinkIdle(now);
@@ -596,11 +723,23 @@ static bool faceTick() {
   }
 
   // 6) 추운 방이면 덜덜 (눈 띠만)
+#if PET_DOLL
+  // 인형은 온몸이 떨려서, 5초마다 1초만 떤다
+  bool shiver = gRoom == ROOM_COLD && gEvent == EX_NONE && !gPetAsleep && gPose == POSE_NONE && currentFace() != F_SLEEPY && (now / 1000) % 5 == 0;
+  if (shiver != gShiverOn) { gShiverOn = shiver; needEyes = true; }
+  if (!needFace && gShiverOn && now - gShiverAt >= 150) {
+#else
   if (!needFace && gRoom == ROOM_COLD && gEvent == EX_NONE && !gPetAsleep && now - gShiverAt >= 150) {
+#endif
     gShiverAt = now;
     gShiverLeft = !gShiverLeft;
     needEyes = true;
   }
+
+#if PET_DOLL
+  // 6-1) 인형: 온몸 동작 · 고개 · 숨쉬기
+  if (dollTick(now)) needEyes = true;
+#endif
 
   // 7) 그리기
   if (needFace) showFace(false);
@@ -640,6 +779,7 @@ static void faceActionA() {
     changeMood(+5);
     startReaction(gMoodVal < 25 ? F_SHY : F_HAPPY, 1500, NICE[random(0, 3)], C_PINK);
   }
+  camWake(now);                         // 쓰다듬으면 카메라를 다시 켜서 나를 본다 (CAM_WINDOW_SEC 초)
   showFace(false);
   int base = 784 + (gPetStreak > 5 ? 5 : gPetStreak) * 60;   // 연속일수록 소리가 높아짐
   petBeep(base);

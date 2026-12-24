@@ -78,7 +78,7 @@ static void gameDraw() {
     Look L; L.face = F_HAPPY; L.extra = EX_TALK; L.bubble = T("놀자! A 좋아 · B 다음에", "PLAY? A YES / B LATER");
     drawFaceAll(L);
     unsigned long left = now - gGameAt < ASK_MS ? ASK_MS - (now - gGameAt) : 0;
-    fillRect(20, 293, 200 * left / ASK_MS, 3, C_PINK);
+    fillRect(20, PET_DOLL ? 300 : 293, 200 * left / ASK_MS, 3, C_PINK);
   } else {
     textCenter(T(String(gRound) + "번째 판", "ROUND " + String(gRound)), 40, C_GREY, 16);
     textCenter(T("나 ", "YOU ") + String(gMeWins) + " : " + String(gPetWins) + T(" 펫", " PET"), 62, faceInk(), 24);

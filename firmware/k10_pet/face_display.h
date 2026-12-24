@@ -9,10 +9,18 @@
 // 화면 아래 점(화면 번호)은 건드리지 않는다.
 #pragma once
 
+// 첫 화면 캐릭터: 1 = 도트 인형 (pet_doll.h) · 0 = 노랑 병아리. config.h 에 없으면 도트 인형
+#ifndef PET_DOLL
+#define PET_DOLL 1
+#endif
+
 enum Face { F_HAPPY = 0, F_CURIOUS, F_SURPRISED, F_SLEEPY, F_GRUMPY, F_SHY, F_LISTENING, F_THINKING, F_DIZZY, F_COUNT };
 
 // 얼굴 위에 덧붙는 움직임
 enum Extra { EX_NONE = 0, EX_YAWN, EX_STRETCH, EX_NOD, EX_BUG, EX_TALK, EX_HUM, EX_RUN };
+
+// 도트 인형의 온몸 동작 (그림 8장을 차례로). 병아리는 쓰지 않는다
+enum Pose { POSE_NONE = 0, POSE_WAVE, POSE_JUMP, POSE_SWAY };
 
 // 한 장면을 그리는 데 필요한 값
 struct Look {
@@ -27,6 +35,12 @@ struct Look {
   bool dimmed = false;       // 눕혀서 자는 중 → 회색으로 어둡게
   bool hearts = false;       // 하트 눈 (연속 쓰다듬기, 보고 싶었어)
   const char *caption = "";
+  // 아래는 도트 인형만 쓴다
+  uint8_t pose = POSE_NONE, poseFrame = 0;
+  int lean = 0;              // 고개 기울기 −2 ~ 2
+  int ear = 0;               // 귀 쫑긋 (칸)
+  int shake = 0;             // 덜덜 (점)
+  bool breath = false;       // 숨 들이쉰 모양
 };
 
 // 병아리 몸 (원) 과 얼굴 자리
@@ -34,8 +48,15 @@ static const int CH_X = 120, CH_Y = 162, CH_R = 66;
 static const int EYE_L = 102, EYE_R = 138, EYE_Y = 150, BEAK_Y = 168;
 static const int EYE_BAND_X = 70, EYE_BAND_W = 100;     // 몸 원 안쪽에 쏙 들어가는 사각형
 static const int EYE_BAND_Y = 128, EYE_BAND_H = 70;     // 128 ~ 198
+#if PET_DOLL
+static const int FACE_AREA_Y = 24, FACE_AREA_H = 279;   // 24 ~ 303 (점은 304 부터)
+static const int BAR_AREA_H = 24;                       // 인형 귀가 24 부터라서 막대 구역을 줄였다
+static const int CAM_DOT_X = SCR_W / 2 - 8, CAM_DOT_Y = 15;   // 기분 막대와 "에너지" 글자 사이
+#else
 static const int FACE_AREA_Y = 34, FACE_AREA_H = 262;   // 34 ~ 296 (점은 308)
 static const int BAR_AREA_H = 32;
+static const int CAM_DOT_X = SCR_W / 2 - 8, CAM_DOT_Y = 26;
+#endif
 static const uint32_t C_MOUTH_IN = 0xC8542A;
 static const uint32_t C_PANEL = 0x2A2F38;
 
@@ -45,6 +66,9 @@ static uint32_t faceBg() { return gFaceNight ? C_NIGHT : C_CREAM; }
 static uint32_t faceInk() { return gFaceNight ? C_CREAM : C_NIGHT; }      // 글자·손 그림
 static uint32_t faceSoft() { return gFaceNight ? 0x24524A : C_LINE; }    // 빈 막대·말풍선 테두리
 
+#if PET_DOLL
+#include "pet_doll.h"
+#else
 // ---------------------------------------------------------------------
 // 병아리 몸 (몸 원 바깥: 그림자·발·날개·깃털)
 // ---------------------------------------------------------------------
@@ -263,11 +287,13 @@ static void drawDecor(const Look &L) {
   }
 }
 
+#endif   // PET_DOLL
+
 // ---------------------------------------------------------------------
 // 맨 위 기분 · 에너지 막대
 // ---------------------------------------------------------------------
 static void drawBars() {
-  if (gCamMark) fillCircle(SCR_W / 2 - 8, 26, 3, gCamMark == 3 ? C_PINK : gCamMark == 2 ? C_GREEN : C_GREY);
+  if (gCamMark) fillCircle(CAM_DOT_X, CAM_DOT_Y, 3, gCamMark == 3 ? C_PINK : gCamMark == 2 ? C_GREEN : C_GREY);
 #if SHOW_PET_BARS
   uint32_t lab = gFaceNight ? C_SAGE : C_MUTED;
   text(T("기분", "MOOD"), 6, 6, lab, 16);
@@ -280,7 +306,7 @@ static void drawBars() {
 }
 
 // 말풍선: 재간이가 하는 말. 몸 아래에 꼬리가 위로 향한 둥근 상자 (낮 = 흰 상자, 밤 = 진한 초록 상자)
-static const int BUBBLE_Y = 250, BUBBLE_H = 40;
+static const int BUBBLE_Y = PET_DOLL ? 258 : 250, BUBBLE_H = 40;
 static void drawBubble(const char *msg, bool dimmed) {
   if (!msg || !msg[0]) return;
   String s = msg;
@@ -297,9 +323,13 @@ static void drawBubble(const char *msg, bool dimmed) {
 }
 
 static void drawFaceAll(const Look &L) {
+#if PET_DOLL
+  drawDoll(L);
+#else
   drawChickBody(L);
   drawDecor(L);
   drawFeatures(L);
+#endif
   drawBubble(L.extra == EX_TALK ? L.bubble : L.caption, L.dimmed);
 }
 
@@ -307,9 +337,14 @@ static void drawFaceAll(const Look &L) {
 // 구역만 다시 그리기 (바뀐 줄만 내보내므로 빠르다)
 // ---------------------------------------------------------------------
 static void redrawEyes(const Look &L) {
+#if PET_DOLL
+  fillRect(0, DOLL_AREA_Y, SCR_W, DOLL_AREA_H, faceBg());   // 고개·숨·동작까지 바뀌어서 인형 구역을 통째로 (말풍선은 그대로)
+  drawDoll(L);
+#else
   fillRect(EYE_BAND_X, EYE_BAND_Y, EYE_BAND_W, EYE_BAND_H, bodyColor(L));
   fillCircle(CH_X, 204, 24, L.dimmed ? 0xCDB76A : C_BELLY);   // 배가 띠에 걸친 부분을 다시
   drawFeatures(L);
+#endif
   showCanvas();
 }
 
