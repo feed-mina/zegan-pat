@@ -52,13 +52,24 @@ def ended(text: str) -> bool:
     return bool(ENDED.search(text)) and not SHORT.search(text)
 
 
+def not_korean(text: str) -> bool:
+    """한국어로 말했는데 다른 나라 글자로 받아 적혔나. 영어 글자는 "OK" 처럼 섞어 말할 수 있어서 그냥 둔다."""
+    letters = [c for c in text if c.isalpha() and not unicodedata.name(c, "").startswith("LATIN")]
+    korean = sum(unicodedata.name(c, "").startswith("HANGUL") for c in letters)
+    return len(letters) - korean > korean
+
+
+MISHEARD = "잘 못 들었어요. 한 번 더 말해 주세요."
+
+
 class Pair:
     def __init__(self) -> None:
         self.src, self.dst, self.src_end, self.dst_end, self.dst_at = "", "", False, False, 0.0
 
 
 class Captions:
-    def __init__(self) -> None:
+    def __init__(self, korean: bool = False) -> None:
+        self.korean = korean                       # 한국어로 말하는 방향인가
         self.pairs, self.shown, self.heard_at = [Pair()], 0, 0.0
 
     def _quiet(self, now: float) -> None:
@@ -111,6 +122,8 @@ class Captions:
         if self.shown > 20:                        # 오래된 문장은 버린다
             self.pairs, self.shown = self.pairs[self.shown:], 0
         p = self.pairs[self.shown]
+        if self.korean and not_korean(p.src):      # 태국어·아랍어로 잘못 들은 말은 옮긴 말도 엉뚱하다. 상대에게 보이지 않는다
+            return MISHEARD, ""
         return " ".join(p.src.split()), " ".join(p.dst.split())
 
 
@@ -234,6 +247,11 @@ def picture(src: str, dst: str) -> bytes:
     img = Image.new("L", (W, TOP + BOTTOM))
     img.paste(panel(src, TOP, (20, 16), False), (0, 0))
     img.paste(panel(dst, BOTTOM, (24, 20, 16), True), (0, TOP))
+    return pack(img)
+
+
+def pack(img) -> bytes:
+    """K10 에 보내는 모양: 점 하나에 2비트 (진하기 0~3)"""
     p = img.point([v * 3 // 255 if v % 85 < 43 else v * 3 // 255 + 1 for v in range(256)]).tobytes()
     return bytes(a << 6 | b << 4 | c << 2 | d for a, b, c, d in zip(p[::4], p[1::4], p[2::4], p[3::4]))
 
@@ -259,7 +277,9 @@ class Live:
     def __init__(self, key: str, to: str):
         self.key, self.to = key, to
         self.sound: queue.Queue = queue.Queue(120)
-        self.lock, self.captions = threading.Lock(), Captions()
+        self.korean = to.split("-")[0] != "ko"     # 한국어 → 외국어: 말하는 사람은 한국어를 한다
+        self.hint = self.korean                    # 그것을 구글에도 알려 준다
+        self.lock, self.captions = threading.Lock(), Captions(self.korean)
         self.last, self.ver, self.drawn_at = ("", ""), 0, 0.0
         self.ready, self.closed, self.error, self.detail, self.used = False, False, "", "", time.monotonic()
         threading.Thread(target=self._run, daemon=True).start()
@@ -307,6 +327,9 @@ class Live:
             if opened:
                 fails = 0
                 continue
+            if self.hint and re.search(r"language_?codes|unknown name|invalid (json|argument|value)|unsupported", self.detail, re.I):
+                self.hint = False                  # 말을 알려 주는 칸을 모르는 모델이면 빼고 다시 잇는다
+                continue
             if reason == "model" and len(models) > 1:
                 models.pop(0)
                 continue
@@ -324,7 +347,7 @@ class Live:
             ws.send(json.dumps({"setup": {
                 "model": "models/" + model,
                 "generationConfig": {"responseModalities": ["AUDIO"], "translationConfig": {"targetLanguageCode": self.to, "echoTargetLanguage": False}},
-                "inputAudioTranscription": {}, "outputAudioTranscription": {},
+                "inputAudioTranscription": {"languageCodes": ["ko-KR"]} if self.hint else {}, "outputAudioTranscription": {},
             }}))
             if "setupComplete" not in json.loads(ws.recv(timeout=15)):
                 raise RuntimeError("no setupComplete")
