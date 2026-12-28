@@ -1,6 +1,6 @@
 """재간이 집 · K10 AI 펫의 대화와 사진첩 서버 (호스팅어 같은 내 서버에서 돈다)
 
-  대화    K10이 녹음(WAV)을 POST /talk 로 보낸다 → 받아쓰기 → 헤르메스에게 묻기 → 목소리 WAV
+  대화    K10이 녹음(WAV)을 POST /talk 로 보낸다 → 받아쓰기 → 구글 무료 AI(또는 헤르메스)에게 묻기 → 목소리 WAV
           오래 걸릴 수 있어서 바로 번호를 주고(202), K10이 GET /talk/<번호> 로 대답을 받아 간다.
   통역    K10이 듣는 소리를 조금씩 POST /live 로 보내면 자막 그림을 돌려준다 (interp.py).
   사진첩  K10이 찍은 사진(BMP)을 POST /photo 로 보내면 JPG 로 바꿔 두고, 웹 화면(/)에서 암호를 넣고 본다.
@@ -36,6 +36,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "pi5")]
+import google_talk  # noqa: E402  (구글 무료 AI 와 대화)
 import interp  # noqa: E402  (실시간 통역 자막)
 import talk_server as voice  # noqa: E402  (받아쓰기 transcribe, 목소리 speak_to_wav)
 
@@ -111,7 +112,26 @@ def ask_hermes(text: str) -> str:
     except (ValueError, KeyError, IndexError, TypeError):
         log("헤르메스 대답 모양이 다름")
         return "헤르메스 대답을 알아듣지 못했어요."
+    if re.match(r"\s*HTTP 40[13]\b", str(answer or "")):      # 헤르메스가 쓰는 AI 의 로그인이 풀리면 영어 오류 글이 대답으로 온다
+        log("헤르메스의 AI 로그인이 풀림")
+        return "헤르메스의 로그인이 풀렸어요. 다시 로그인해 주세요."
     return tidy(answer)
+
+
+def talk_ai() -> str:
+    """누가 대답하나: google 또는 hermes. .env 의 TALK_AI 로 정하고, 안 정하면 구글 열쇠가 있을 때 구글."""
+    want = os.environ.get("TALK_AI", "").strip().lower()
+    return want if want in ("google", "hermes") else "google" if os.environ.get("GEMINI_KEY") else "hermes"
+
+
+def ask_ai(text: str) -> str:
+    if talk_ai() == "hermes":
+        return ask_hermes(text)
+    try:
+        return tidy(google_talk.ask(text))
+    except google_talk.Trouble as e:
+        log(f"구글 대화 안 됨: {e.reason}")
+        return google_talk.SAY[e.reason]
 
 
 def tidy(answer: object) -> str:
@@ -167,7 +187,7 @@ def work(job: Job, audio: bytes) -> None:
             Path(q).write_bytes(audio)
             heard, sorry = voice.listen(q)
             times.append(time.monotonic() - started)
-            job.answer = ask_hermes(heard) if heard else sorry
+            job.answer = ask_ai(heard) if heard else sorry
             times.append(time.monotonic() - started)
             try:
                 voice.speak_to_wav(job.answer, a)
@@ -178,7 +198,7 @@ def work(job: Job, audio: bytes) -> None:
     except Exception as e:
         log(f"대화 실패: {type(e).__name__}")
     finally:
-        log("대화 " + " → ".join(f"{t:.1f}초" for t in times + [time.monotonic() - started]) + " (받아쓰기 → 헤르메스 → 목소리)")
+        log("대화 " + " → ".join(f"{t:.1f}초" for t in times + [time.monotonic() - started]) + " (받아쓰기 → 대답 → 목소리)")
         job.done.set()
 
 
@@ -289,7 +309,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         url = urlsplit(self.path)
         if url.path == "/health":
-            return self.json(200, {"ok": True, "hermes_set": bool(HERMES_URL and HERMES_KEY), "listening_ready": voice._whisper is not None, "translate_set": bool(os.environ.get("GEMINI_KEY"))})
+            return self.json(200, {"ok": True, "hermes_set": bool(HERMES_URL and HERMES_KEY), "talk_ai": talk_ai(), "listening_ready": voice._whisper is not None, "translate_set": bool(os.environ.get("GEMINI_KEY"))})
         if url.path.startswith("/talk/"):
             return self.talk_answer(url.path[6:], parse_qs(url.query))
         if url.path == "/":
@@ -415,7 +435,7 @@ def main() -> int:
             log(f"받아쓰기 준비 실패(첫 대화 때 다시 해 본다): {type(e).__name__}")
 
     threading.Thread(target=preload, daemon=True).start()
-    log(f"재간이 집 시작: 포트 {PORT}, 헤르메스 {'설정됨' if HERMES_URL and HERMES_KEY else '아직 없음'}")
+    log(f"재간이 집 시작: 포트 {PORT}, 대화 {talk_ai()}, 헤르메스 {'설정됨' if HERMES_URL and HERMES_KEY else '아직 없음'}")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
     return 0
 

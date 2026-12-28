@@ -9,16 +9,18 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlencode
 
 TMP = tempfile.TemporaryDirectory()
-os.environ.update(PET_TOKEN="t" * 32, GALLERY_PASS="open-sesame", DATA_DIR=TMP.name, HERMES_KEY="hermes-key", HERMES_WAIT="2")
+os.environ.update(PET_TOKEN="t" * 32, GALLERY_PASS="open-sesame", DATA_DIR=TMP.name, HERMES_KEY="hermes-key", HERMES_WAIT="2", TALK_AI="hermes")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app  # noqa: E402
 import connect_hermes as ch  # noqa: E402
+import google_talk  # noqa: E402
 import interp  # noqa: E402
 
 REAL_TRANSCRIBE = app.voice.transcribe
@@ -35,6 +37,35 @@ class Hermes(BaseHTTPRequestHandler):
         code = {"ok": 200, "slow": 200, "key": 401, "bad": 500}[Hermes.mode]
         out = json.dumps({"choices": [{"message": {"role": "assistant", "content": "**내일** 비가 와요 ☔ [날씨](https://x.y/z)를 봤어요."}}]}).encode()
         self.send_response(code); self.send_header("Content-Length", str(len(out))); self.end_headers()
+        try:
+            self.wfile.write(out)
+        except OSError:
+            pass
+
+    def log_message(self, *a):
+        pass
+
+
+class GoogleTalk(BaseHTTPRequestHandler):
+    """가짜 구글 대화. modes[모델] = ok · 숫자(오류 번호) · blocked · cut · slow"""
+    seen, modes = [], {}
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        model = self.path.split("/")[-1].split(":")[0]
+        GoogleTalk.seen.append((self.path, self.headers.get("x-goog-api-key"), body))
+        mode = GoogleTalk.modes.get(model, "ok")
+        if mode == "slow":
+            time.sleep(2)
+        out = {"candidates": [{"content": {"parts": [{"text": "생각", "thought": True}, {"text": "**반가워요!** 민아님 😊"}]}, "finishReason": "STOP"}]}
+        if mode == "blocked":
+            out = {"promptFeedback": {"blockReason": "SAFETY"}}
+        if mode == "cut":
+            out = {"candidates": [{"content": {}, "finishReason": "MAX_TOKENS"}]}
+        if isinstance(mode, int):
+            out = {"error": {"message": "API key not valid" if mode == 400 else "x"}}
+        out = json.dumps(out).encode()
+        self.send_response(mode if isinstance(mode, int) else 200); self.send_header("Content-Length", str(len(out))); self.end_headers()
         try:
             self.wfile.write(out)
         except OSError:
@@ -149,6 +180,47 @@ class Test(unittest.TestCase):
         code, wav, h = self.talk()
         self.assertEqual((code, unquote(h["X-Answer"])[:2]), (200, "내일"))
         app.voice.speak_to_wav = speak
+
+        # 헤르메스 속 AI 로그인이 풀리면 영어 오류가 대답으로 온다
+        with unittest.mock.patch.object(app.json, "load", lambda r: {"choices": [{"message": {"content": "HTTP 401: Could not parse your authentication token."}}]}):
+            self.assertIn("로그인이 풀렸", app.ask_hermes("안녕"))
+
+    def test_talk_google(self):
+        env = {"TALK_AI": "", "GEMINI_KEY": "google-key"}
+        with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.multiple(
+                google_talk, URL=f"http://127.0.0.1:{serve(GoogleTalk)}/v1beta", MODELS=["one", "two"], WAIT=1):
+            google_talk.forget(); GoogleTalk.seen.clear(); GoogleTalk.modes = {}
+            before = len(Hermes.seen)
+            self.assertEqual(unquote(self.talk()[2]["X-Answer"]), "반가워요! 민아님")
+            path, key, body = GoogleTalk.seen[-1]
+            self.assertEqual((path, key), ("/v1beta/models/one:generateContent", "google-key"))
+            self.assertNotIn("google-key", path + json.dumps(body))
+            self.assertEqual(body["contents"], [{"role": "user", "parts": [{"text": "내일 날씨 어때"}]}])
+            self.assertEqual(len(Hermes.seen), before)                           # 헤르메스는 부르지 않는다
+            self.assertEqual(json.loads(self.ask("GET", "/health")[1])["talk_ai"], "google")
+
+            self.talk()                                                          # 앞 이야기를 함께 보낸다
+            self.assertEqual([c["role"] for c in GoogleTalk.seen[-1][2]["contents"]], ["user", "model", "user"])
+            for _ in range(9):
+                google_talk.ask("또")
+            self.assertEqual(len(GoogleTalk.seen[-1][2]["contents"]), google_talk.KEEP_TURNS * 2 + 1)
+            with unittest.mock.patch.object(google_talk, "KEEP_SEC", -1):          # 오래 쉬면 잊는다
+                google_talk.ask("새 이야기")
+            self.assertEqual(len(GoogleTalk.seen[-1][2]["contents"]), 1)
+
+            for first in (429, 404, 503, "cut"):                                  # 첫 모델이 안 되면 다음 모델
+                GoogleTalk.modes = {"one": first}
+                self.assertIn("반가워요", app.ask_ai("안녕"), first)
+            for modes, word, calls in (({"one": 429, "two": 404}, "다 썼어요", 2), ({"one": 404, "two": 429}, "다 썼어요", 2), ({"one": 404, "two": 404}, "이름이 바뀌", 2),
+                                       ({"one": 400}, "열쇠", 1), ({"one": 403}, "열쇠", 1), ({"one": "blocked"}, "대답하기 어려", 1), ({"one": "slow"}, "오래 걸려", 1), ({"one": 500, "two": 500}, "구글이 지금", 2)):
+                GoogleTalk.modes, n = modes, len(GoogleTalk.seen)
+                self.assertIn(word, app.ask_ai("안녕"), modes)
+                self.assertEqual(len(GoogleTalk.seen) - n, calls, modes)
+            GoogleTalk.modes = {}
+            os.environ["TALK_AI"] = "hermes"                                      # 되돌리기
+            self.assertIn("내일 비가", app.ask_ai("안녕"))
+            os.environ["TALK_AI"] = "google"; os.environ["GEMINI_KEY"] = ""
+            self.assertIn("열쇠", app.ask_ai("안녕"))
 
     def test_doors(self):
         for m, p in (("POST", "/talk"), ("POST", "/photo"), ("GET", "/talk/abc")):
