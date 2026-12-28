@@ -4,6 +4,7 @@
           오래 걸릴 수 있어서 바로 번호를 주고(202), K10이 GET /talk/<번호> 로 대답을 받아 간다.
   통역    K10이 듣는 소리를 조금씩 POST /live 로 보내면 자막 그림을 돌려준다 (interp.py).
   사진첩  K10이 찍은 사진(BMP)을 POST /photo 로 보내면 JPG 로 바꿔 두고, 웹 화면(/)에서 암호를 넣고 본다.
+  설명    /photo?ask=1 이면 그 사진의 설명도 시작하고 번호를 준다. K10 이 GET /ask/<번호> 로 나오는 대로 받아 간다 (explain.py).
 
 지키는 것
   - K10 요청은 PET_TOKEN, 사진첩은 GALLERY_PASS 로 따로 잠근다. 헤르메스 열쇠는 서버 안에서만 쓴다.
@@ -36,6 +37,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "pi5")]
+import explain  # noqa: E402  (찍은 사진 바로 설명하기)
 import google_talk  # noqa: E402  (구글 무료 AI 와 대화)
 import interp  # noqa: E402  (실시간 통역 자막)
 import talk_server as voice  # noqa: E402  (받아쓰기 transcribe, 목소리 speak_to_wav)
@@ -230,8 +232,7 @@ def photo_names() -> list[str]:
         return []
 
 
-def save_photo(data: bytes) -> str:
-    jpg = bmp_to_jpg(data)
+def save_photo(jpg: bytes) -> str:
     PHOTOS.mkdir(parents=True, exist_ok=True)
     name = dt.datetime.now(KST).strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3) + ".jpg"
     tmp = PHOTOS / (name + ".part")
@@ -312,6 +313,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, {"ok": True, "hermes_set": bool(HERMES_URL and HERMES_KEY), "talk_ai": talk_ai(), "listening_ready": voice._whisper is not None, "translate_set": bool(os.environ.get("GEMINI_KEY"))})
         if url.path.startswith("/talk/"):
             return self.talk_answer(url.path[6:], parse_qs(url.query))
+        if url.path.startswith("/ask/"):
+            return self.photo_answer(url.path[5:], parse_qs(url.query))
         if url.path == "/":
             return self.page("gallery.html") if self.is_owner() else self.page("login.html", msg="")
         if not self.is_owner():
@@ -339,6 +342,35 @@ class Handler(BaseHTTPRequestHandler):
         if not job.wav:
             return self.json(500, {"error": "failed"})
         self.send(200, job.wav, "audio/wav", X_Answer=quote(job.answer))
+
+    def photo_answer(self, key: str, q: dict) -> None:
+        if not self.is_pet():
+            return self.json(401, {"error": "wrong_token"})
+        answer = explain.find(key)
+        if not answer:
+            return self.json(404, {"error": "not_found"})
+        page, have, wait = (int(v) if v.isascii() and v.isdigit() else 0 for v in (q.get(k, ["0"])[0][:6] for k in ("page", "have", "wait")))
+        now = answer.look(page, have, min(20, wait))
+        head = {"X_Ver": str(now["size"]), "X_Pages": str(now["pages"]), "X_Done": "1" if now["done"] else "0", "X_Why": now["error"]}
+        self.send(200, explain.picture(now["rows"]) if now["rows"] and now["size"] != have else b"", "application/octet-stream", **head)
+
+    def photo(self, data: bytes, q: dict) -> None:
+        """사진첩에 담고, ask=1 이면 설명도 시작한다. 하나가 안 돼도 다른 하나는 한다."""
+        try:
+            jpg = bmp_to_jpg(data)
+        except ValueError as e:
+            return self.json(400, {"error": str(e)})
+        ask, keep = q.get("ask") == ["1"], q.get("keep") != ["0"]
+        kept = keep and len(photo_names()) < MAX_PHOTOS
+        if kept:
+            save_photo(jpg)
+        elif keep and not ask:
+            return self.json(507, {"error": "full"})
+        if not ask:
+            return self.json(200, {"ok": True})
+        if not os.environ.get("GEMINI_KEY"):
+            return self.json(200, {"ok": True, "kept": kept, "why": "no_key"})
+        self.json(202, {"id": explain.start(jpg, log), "kept": kept})
 
     def live(self) -> None:
         q = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
@@ -377,13 +409,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/talk":
                 key = new_job(data)
                 return self.json(202, {"id": key}) if key else self.json(429, {"error": "busy"})
-            if len(photo_names()) >= MAX_PHOTOS:
-                return self.json(507, {"error": "full"})
-            try:
-                save_photo(data)
-            except ValueError as e:
-                return self.json(400, {"error": str(e)})
-            return self.json(200, {"ok": True})
+            return self.photo(data, parse_qs(urlsplit(self.path).query))
 
         if not self.same_site():                       # 다른 사이트가 몰래 누르게 하지 못하게
             self.close_connection = True

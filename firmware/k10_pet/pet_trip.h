@@ -131,13 +131,15 @@ static bool routeActive(const TripRoute &r) {
 static bool recBusy();   // screen4_recorder.h 에 있다
 static bool interpBusy();      // screen9_interp.h 에 있다: 통역 중에도 다른 것을 받지 않는다
 static bool interpClosing();   // 통역을 껐지만 보내던 연결이 아직 안 닫혔다
-static bool netPaused() { return recBusy() || interpBusy(); }
+static bool shotNetBusy();      // screen8_camera.h 에 있다: 사진을 보내고 설명을 받는 중
+static bool shotNetClosing();   // 그만두라고 했지만 보내던 연결이 아직 안 닫혔다
+static bool netPaused() { return recBusy() || interpBusy() || shotNetBusy(); }
 
 // 노래 묻기(screen6_lyrics.h)는 뒤에서 따로 돈다. 보안 연결 두 개가 겹치면 메모리가 모자랄 수 있어서, 끝나기를 잠깐 기다린다.
 static volatile uint8_t gAsk = 0;   // 0 = 쉼 · 1 = 묻는 중 · 2 = 대답이 와 있음
 static void netWaitAsk() {
   unsigned long t0 = millis();
-  while ((gAsk == 1 || interpClosing()) && millis() - t0 < 8000) delay(20);
+  while ((gAsk == 1 || interpClosing() || shotNetClosing()) && millis() - t0 < 8000) delay(20);
 }
 
 static int httpGetJson(const String &url, JsonDocument &doc, int timeoutMs, bool fromAsk = false) {

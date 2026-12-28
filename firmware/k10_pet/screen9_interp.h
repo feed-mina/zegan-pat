@@ -109,14 +109,14 @@ class IpSound : public Stream {
   size_t left;
 };
 
-static bool ipTakePicture(HTTPClient &http) {
+static bool ipTakePicture(HTTPClient &http, uint8_t *to) {
   WiFiClient *in = http.getStreamPtr();
   int got = 0;
   unsigned long last = millis();
   while (got < IP_BYTES && millis() - last < 4000) {
     size_t n = in->available();
     if (!n) { delay(5); continue; }
-    got += in->readBytes(gIpGot + got, min(n, (size_t)(IP_BYTES - got)));
+    got += in->readBytes(to + got, min(n, (size_t)(IP_BYTES - got)));
     last = millis();
   }
   return got == IP_BYTES;
@@ -152,7 +152,7 @@ static void ipTalk() {
       bool same = turn == gIpTurn;                         // 그사이 방향을 바꿨으면 예전 자막은 버린다
       if (same) { fresh = false; gIpReady = http.header("X-Ready") == "1"; }
       if (http.getSize() == IP_BYTES) {
-        if (!ipTakePicture(http)) { http.end(); safe.stop(); continue; }
+        if (!ipTakePicture(http, gIpGot)) { http.end(); safe.stop(); continue; }
         if (same) { ver = http.header("X-Ver"); gIpGotTurn = turn; __sync_synchronize(); gIpNew = true; }
       }
     } else if (code > 0 && code != 502 && code != 504) {
@@ -299,12 +299,12 @@ static void interpEnter() { ipLoadLang(); }
 // ---------------------------------------------------------------------
 // 화면
 // ---------------------------------------------------------------------
-static void ipDrawPicture(int y0, int rows, int from, uint32_t color) {
+static void ipDrawPicture(const uint8_t *pic, int y0, int rows, int from, uint32_t color) {
 #if FB_USED
   lv_color_t c = lv_color_hex(dim(color));
   for (int y = 0; y < rows; y++)
     for (int x = 0; x < IP_W; x++) {
-      int v = gIpShow[((from + y) * IP_W + x) >> 2] >> (6 - (x & 3) * 2) & 3;
+      int v = pic[((from + y) * IP_W + x) >> 2] >> (6 - (x & 3) * 2) & 3;
       if (v) fbBlend(x, y0 + y, c, v / 3.0f);
     }
   fbTouch(y0, y0 + rows);
@@ -346,9 +346,9 @@ static void interpDraw() {
   }
   textCenterAt(ipDirName(gIpDir), 144, 6, C_YEL, 16);
   if (gIpHas) {
-    ipDrawPicture(34, IP_TOP, 0, C_WHITE);
+    ipDrawPicture(gIpShow, 34, IP_TOP, 0, C_WHITE);
     fillRect(8, 138, SCR_W - 16, 1, 0x3A3F48);
-    ipDrawPicture(144, IP_BOTTOM, IP_TOP, C_YEL);
+    ipDrawPicture(gIpShow, 144, IP_BOTTOM, IP_TOP, C_YEL);
   } else {
     textCenter(gIpReady ? "듣고 있어요" : "연결하고 있어요", 130, C_WHITE, 16);
   }

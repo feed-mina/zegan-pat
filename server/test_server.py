@@ -20,6 +20,7 @@ os.environ.update(PET_TOKEN="t" * 32, GALLERY_PASS="open-sesame", DATA_DIR=TMP.n
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app  # noqa: E402
 import connect_hermes as ch  # noqa: E402
+import explain  # noqa: E402
 import google_talk  # noqa: E402
 import interp  # noqa: E402
 
@@ -95,6 +96,8 @@ class Google:
             return ws.close(1011, "You exceeded your current quota, please check your plan")
         if cls.mode == "no_free":
             return ws.close(1008, "The Gemini API free tier is not available for this project. To use the Gemini API, please set up billing")
+        if cls.mode == "no_hint" and "languageCodes" in cls.setups[-1]["inputAudioTranscription"]:
+            return ws.close(1007, 'Invalid JSON payload received. Unknown name "languageCodes"')
         if cls.mode == "old" and "gemini-4" in cls.setups[-1]["model"]:
             return ws.close(1008, "models/gemini-4-live-translate is not found for API version v1beta")
         ws.send(json.dumps({"setupComplete": {}}).encode())
@@ -110,6 +113,32 @@ class Google:
                     ws.send(json.dumps({"goAway": {"timeLeft": "1s"}}))
                 else:
                     ws.send(json.dumps({"serverContent": {k + "Transcription": {"text": t}, "modelTurn": {"parts": [{"inlineData": {"data": "AAAA"}}]}}}))
+
+
+class Eye(BaseHTTPRequestHandler):
+    """가짜 구글 사진 AI: 준비한 말을 조금씩 흘려보낸다. codes = 모델마다 먼저 돌려줄 오류"""
+    seen, script, codes, gap, cut = [], ["답: 7", "이에요."], {}, 0.05, False
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        model = self.path.split("/models/")[1].split(":")[0]
+        Eye.seen.append((model, self.path, self.headers["x-goog-api-key"], body))
+        code = Eye.codes.get(model, 200)
+        if code == 400 and "thinkingConfig" not in body["generationConfig"]:
+            code = 200
+        self.send_response(code); self.send_header("Connection", "close")
+        if Eye.cut:
+            self.send_header("Content-Length", "99999")
+        self.end_headers()
+        if code != 200:
+            return self.wfile.write(json.dumps({"error": {"message": {429: "You exceeded your current quota", 400: "Thinking level is bad"}.get(code, "The model is overloaded")}}).encode())
+        self.wfile.write(b'data: {"candidates":[{"content":{"parts":[{"text":"SECRET","thought":true}]}}]}\r\n\r\n')
+        for t in Eye.script:
+            time.sleep(Eye.gap)
+            self.wfile.write(b"data: " + json.dumps({"candidates": [{"content": {"parts": [{"text": t}]}}]}).encode() + b"\r\n\r\n"); self.wfile.flush()
+
+    def log_message(self, *a):
+        pass
 
 
 def k10_bmp(w=240, h=320):
@@ -128,6 +157,8 @@ class Test(unittest.TestCase):
 
     def setUp(self):
         Hermes.mode = "ok"
+        for p in app.photo_names():
+            (app.PHOTOS / p).unlink()
         for limit in (app.talk_limit, app.photo_limit, app.login_fails):
             limit.hits.clear()
 
@@ -301,10 +332,12 @@ class Test(unittest.TestCase):
         self.assertEqual((s["model"], s["generationConfig"]["translationConfig"]["targetLanguageCode"], s["outputAudioTranscription"]), ("models/gemini-4-live-translate", "ko", {}))
         self.assertEqual((len(Google.setups), set(Google.keys)), (2, {"google-key"}))       # 구글이 끊는다고 하면 저절로 다시 잇는다
         self.assertEqual(bytes(Google.sound[:4]), b"\1\2\1\2")
+        self.assertEqual(s["inputAudioTranscription"], {})                                    # 외국어를 들을 때는 어느 말인지 구글이 고른다
 
         Google.script = [("input", "안녕하세요."), ("output", "Hello.")]                       # 버튼: 반대 방향
         self.assertEqual(self.stream(12, "en")[2][-1], ("안녕하세요.", "Hello."))
         self.assertEqual(Google.setups[-1]["generationConfig"]["translationConfig"]["targetLanguageCode"], "en")
+        self.assertEqual(Google.setups[-1]["inputAudioTranscription"], {"languageCodes": ["ko-KR"]})   # 한국어로 말한다고 알려 준다
         now = interp._now
         time.sleep(3)
         self.assertTrue(now.closed and not now.error)                                         # K10 이 조용하면 닫는다
@@ -313,7 +346,111 @@ class Test(unittest.TestCase):
             self.assertEqual(self.stream(12)[:2], (503, want))
         Google.mode, Google.script = "old", [("input", "Hi."), ("output", "안녕.")]
         self.assertEqual(self.stream(15)[2][-1], ("Hi.", "안녕."))                             # 새 이름이 없으면 예전 이름으로
+        Google.mode, Google.script = "no_hint", [("input", "안녕하세요."), ("output", "Hello.")]
+        self.assertEqual(self.stream(15, "en")[2][-1], ("안녕하세요.", "Hello."))                # 그 칸을 모르는 모델이면 빼고 잇는다
+        Google.mode = "ok"
         interp._now.close()
+
+    def shoot(self, query="?ask=1"):
+        app.photo_limit.hits.clear()
+        code, body, _ = self.ask("POST", "/photo" + query, k10_bmp(), **self.PET)
+        return code, json.loads(body)
+
+    def read_all(self, key):
+        """재간이처럼 받는다: 지금 쪽이 다 차면 다음 쪽으로. (받은 그림 수, 쪽마다 마지막 그림, 까닭)"""
+        page, have, got, last = 0, 0, 0, {}
+        while True:
+            code, pic, h = self.ask("GET", f"/ask/{key}?page={page}&have={have}&wait=5", **self.PET)
+            self.assertEqual(code, 200)
+            self.assertIn(len(pic), (0, 13440))
+            if pic:
+                got, have, last[page] = got + 1, int(h["X-Ver"]), pic
+            if int(h["X-Pages"]) > page + 1:
+                page, have = page + 1, 0
+            elif h["X-Done"] == "1":
+                return got, last, h["X-Why"]
+
+    def eye(self, **kw):
+        explain.URL = f"http://127.0.0.1:{serve(Eye)}/v1beta"
+        os.environ["GEMINI_KEY"] = "google-key"
+        Eye.seen, Eye.codes, Eye.gap, Eye.cut = [], {}, 0.05, False
+        for k, v in kw.items():
+            setattr(Eye, k, v)
+
+    def test_explain(self):
+        line = "양쪽에서 똑같이 3을 빼면 값이 그대로예요. "
+        self.eye(script=["답: x = 7", "이에요.\n1. "] + [line] * 30)
+        before = len(app.photo_names())
+        code, got = self.shoot()
+        self.assertEqual((code, got["kept"], len(app.photo_names())), (202, True, before + 1))
+        many, last, why = self.read_all(got["id"])
+        self.assertEqual(why, "")
+        self.assertGreater(many, len(last))                                    # 다 끝나기 전에 조금씩 늘어나는 그림이 왔다
+        full = explain.pages(explain.clean("".join(Eye.script)))
+        self.assertGreater(len(full), 2)
+        self.assertEqual(last, {i: explain.picture(p) for i, p in enumerate(full)})     # 끝나고 보면 빠진 줄이 없다
+        model, path, key, body = Eye.seen[-1]
+        self.assertEqual((model, key), ("gemini-3.8-flash", "google-key"))
+        self.assertIn(":streamGenerateContent?alt=sse", path)
+        self.assertNotIn("google-key", path)
+        from PIL import Image
+        import io
+        sent = Image.open(io.BytesIO(base64.b64decode(body["contents"][0]["parts"][1]["inlineData"]["data"])))
+        self.assertEqual((sent.format, sent.size), ("JPEG", (720, 960)))
+        self.assertTrue(sent.getpixel((300, 100))[0] > 200 > 60 > sent.getpixel((300, 100))[2])          # 위쪽 빨강: 뒤집히지 않았다
+        self.assertEqual(self.ask("GET", f"/ask/{got['id']}")[0], 401)
+        self.assertEqual(self.ask("GET", "/ask/none", **self.PET)[0], 404)
+        self.assertEqual(self.ask("GET", f"/ask/{got['id']}?page=x&have=-1&wait=z", **self.PET)[0], 200)
+        self.assertNotIn("SECRET", "".join(explain.find(got["id"]).raw))
+        code, got = self.shoot("?ask=1&keep=0")                                # 사진첩에는 안 담는다
+        self.assertEqual((code, got["kept"], len(app.photo_names())), (202, False, before + 1))
+        self.read_all(got["id"])
+        self.assertEqual(self.shoot("")[1], {"ok": True})                      # 예전 재간이 프로그램은 그대로 된다
+
+    def test_explain_troubles(self):
+        self.eye(script=["답: 7"], codes={"gemini-3.8-flash": 429, "gemini-3.6-flash": 503})        # 무료 양을 다 쓰면 다음 모델로
+        self.assertEqual(self.read_all(self.shoot()[1]["id"])[2], "")
+        self.assertEqual([m for m, *_ in Eye.seen], ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"])
+        self.eye(codes={"gemini-3.8-flash": 400})                                                   # 생각 설정을 모르면 빼고 한 번 더
+        self.assertEqual(self.read_all(self.shoot()[1]["id"])[2], "")
+        self.assertEqual([("thinkingConfig" in b["generationConfig"]) for *_, b in Eye.seen], [True, False])
+        for code, word in ((429, "quota"), (503, "busy"), (403, "key")):
+            self.eye(codes={m: code for m in explain.MODELS})
+            self.assertEqual(self.read_all(self.shoot()[1]["id"])[1:], ({}, word))
+        self.eye(script=[" "])
+        self.assertEqual(self.read_all(self.shoot()[1]["id"])[2], "blank")
+        self.eye(script=["답: 7"], cut=True)                                                        # 말하다 끊기면 온 데까지
+        _, last, why = self.read_all(self.shoot()[1]["id"])
+        self.assertEqual((len(last), why in ("", "cut")), (1, True))
+        os.environ["GEMINI_KEY"] = ""
+        self.assertEqual(self.shoot()[1]["why"], "no_key")
+        self.eye(script=["하나 "] * 40, gap=0.1)                                                     # 새로 찍으면 앞 설명은 멈춘다
+        first = explain.find(self.shoot()[1]["id"])
+        time.sleep(0.4); self.shoot(); time.sleep(0.4)
+        size = len(first.raw); time.sleep(0.4)
+        self.assertEqual(len(first.raw), size)
+
+    def test_explain_text(self):
+        self.assertEqual(explain.clean("## 풀이\n**답** $\\frac{1}{2} \\times \\sqrt{4}$ 😀\n* 끝"), "풀이\n답 1/2 × √(4) \n- 끝")
+        text = "답: 3/4 × √2 ≤ x² 日本語 しずか\n\n" + "가나다라 마바사 " * 60
+        for cut in range(10, len(text), 37):                                   # 글이 늘어나도 이미 다 찬 쪽은 바뀌지 않는다
+            now, then = explain.pages(text[:cut]), explain.pages(text)
+            self.assertEqual(now[:-1], then[:len(now) - 1])
+        self.assertLessEqual(len(explain.pages("가" * 9000)), explain.MAX_PAGES)
+
+    def test_korean_side(self):
+        c = interp.Captions(korean=True)                                       # 사진에 찍힌 그대로: 한국어를 태국어로 들음
+        c.heard("ครับ ผม", 0); c.told("Yes, sir.", 0.5)
+        self.assertEqual(c.view(1), (interp.MISHEARD, ""))
+        c.heard("역이 어디예요?", 5); c.told("Where is the station?", 5.5)      # 다시 말하면 보통대로
+        self.assertEqual(c.view(6), ("역이 어디예요?", "Where is the station?"))
+        for bad in ("مرحبا", "しずか", "Привет", "你好"):
+            self.assertTrue(interp.not_korean(bad), bad)
+        for good in ("네", "OK", "카페 latte 주세요", "3시 30분", "", "ㅋㅋ", "Seoul역"):
+            self.assertFalse(interp.not_korean(good), good)
+        c = interp.Captions()
+        c.heard("ครับ ผม", 0); c.told("네.", 0.5)                               # 외국어 → 한국어는 어느 말이든 그대로
+        self.assertEqual(c.view(1), ("ครับ ผม", "네."))
 
     def test_captions(self):
         c = interp.Captions()

@@ -196,7 +196,7 @@ static void drawCurrent() {
 #if FB_USED
   gFbHole = gCur == SCR_CAMERA && cameraWantsVideo();
 #endif
-  if (gCur == SCR_CAMERA) {
+  if (gCur == SCR_CAMERA && (cameraWantsVideo() || !fbOn())) {
     k10.canvas->canvasClear();   // 카메라 화면: 검게 칠하지 않고 투명하게만 지워서 가운데로 카메라 영상이 보이게 한다
   } else {
     if (!fbOn()) camBg(false);   // 예전 방식: 그림판을 통째로 지우는 동안 뒤의 카메라 영상이 비치지 않게 먼저 끈다
