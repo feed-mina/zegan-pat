@@ -116,13 +116,14 @@ class Google:
 
 
 class Eye(BaseHTTPRequestHandler):
-    """가짜 구글 사진 AI: 준비한 말을 조금씩 흘려보낸다. codes = 모델마다 먼저 돌려줄 오류"""
-    seen, script, codes, gap, cut = [], ["답: 7", "이에요."], {}, 0.05, False
+    """가짜 구글 사진 AI: 준비한 말을 조금씩 흘려보낸다. codes = 모델마다 먼저 돌려줄 오류, slow = 모델마다 말없이 있는 시간(초)"""
+    seen, script, codes, slow, gap, cut = [], ["답: 7", "이에요."], {}, {}, 0.05, False
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         model = self.path.split("/models/")[1].split(":")[0]
         Eye.seen.append((model, self.path, self.headers["x-goog-api-key"], body))
+        time.sleep(Eye.slow.get(model, 0))
         code = Eye.codes.get(model, 200)
         if code == 400 and "thinkingConfig" not in body["generationConfig"]:
             code = 200
@@ -373,7 +374,7 @@ class Test(unittest.TestCase):
     def eye(self, **kw):
         explain.URL = f"http://127.0.0.1:{serve(Eye)}/v1beta"
         os.environ["GEMINI_KEY"] = "google-key"
-        Eye.seen, Eye.codes, Eye.gap, Eye.cut = [], {}, 0.05, False
+        Eye.seen, Eye.codes, Eye.slow, Eye.gap, Eye.cut = [], {}, {}, 0.05, False
         for k, v in kw.items():
             setattr(Eye, k, v)
 
@@ -390,7 +391,7 @@ class Test(unittest.TestCase):
         self.assertGreater(len(full), 2)
         self.assertEqual(last, {i: explain.picture(p) for i, p in enumerate(full)})     # 끝나고 보면 빠진 줄이 없다
         model, path, key, body = Eye.seen[-1]
-        self.assertEqual((model, key), ("gemini-3.8-flash", "google-key"))
+        self.assertEqual((model, key), ("gemini-3.5-flash-lite", "google-key"))
         self.assertIn(":streamGenerateContent?alt=sse", path)
         self.assertNotIn("google-key", path)
         from PIL import Image
@@ -408,10 +409,10 @@ class Test(unittest.TestCase):
         self.assertEqual(self.shoot("")[1], {"ok": True})                      # 예전 재간이 프로그램은 그대로 된다
 
     def test_explain_troubles(self):
-        self.eye(script=["답: 7"], codes={"gemini-3.8-flash": 429, "gemini-3.6-flash": 503})        # 무료 양을 다 쓰면 다음 모델로
+        self.eye(script=["답: 7"], codes={"gemini-3.5-flash-lite": 429, "gemini-3.6-flash": 503})        # 무료 양을 다 쓰면 다음 모델로
         self.assertEqual(self.read_all(self.shoot()[1]["id"])[2], "")
-        self.assertEqual([m for m, *_ in Eye.seen], ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"])
-        self.eye(codes={"gemini-3.8-flash": 400})                                                   # 생각 설정을 모르면 빼고 한 번 더
+        self.assertEqual([m for m, *_ in Eye.seen], ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.1-flash-lite"])
+        self.eye(codes={"gemini-3.5-flash-lite": 400})                                                   # 생각 설정을 모르면 빼고 한 번 더
         self.assertEqual(self.read_all(self.shoot()[1]["id"])[2], "")
         self.assertEqual([("thinkingConfig" in b["generationConfig"]) for *_, b in Eye.seen], [True, False])
         for code, word in ((429, "quota"), (503, "busy"), (403, "key")):
@@ -429,6 +430,43 @@ class Test(unittest.TestCase):
         time.sleep(0.4); self.shoot(); time.sleep(0.4)
         size = len(first.raw); time.sleep(0.4)
         self.assertEqual(len(first.raw), size)
+
+    def test_explain_hurry(self):
+        """실물에서 본 일(2026-12-29): 첫 모델이 40초 동안 말이 없었다. 이제는 기다리지 않고 다음 모델에도 묻는다."""
+        old, explain.HURRY = explain.HURRY, 0.4
+        self.addCleanup(setattr, explain, "HURRY", old)
+        one, two, three, four = explain.MODELS
+        self.eye(script=["답: 7", "이에요."], slow={one: 4})
+        at, key = time.monotonic(), self.shoot()[1]["id"]
+        _, last, why = self.read_all(key)
+        self.assertLess(time.monotonic() - at, 2)
+        self.assertEqual((explain.find(key).model, explain.find(key).raw, why, len(last)), (two, "답: 7이에요.", "", 1))
+        self.assertEqual([m for m, *_ in Eye.seen], [one, two])
+        self.eye(script=["답: ", "7"], slow={one: 0.7, two: 0.6})                                     # 늦게 시작한 첫 모델이 먼저 말하면 그 말만 쓴다
+        key = self.shoot()[1]["id"]; self.read_all(key); time.sleep(0.6)
+        self.assertEqual((explain.find(key).model, explain.find(key).raw), (one, "답: 7"))
+        self.eye(slow={one: 1}, codes={one: 503, two: 503})                                          # 늦은 첫 모델이 결국 안 돼도 다른 모델의 답이 나온다
+        key = self.shoot()[1]["id"]; self.assertEqual(self.read_all(key)[2], "")
+        self.assertEqual(explain.find(key).model, three)
+        self.eye(slow={m: 0.6 for m in explain.MODELS}, codes={m: 429 for m in explain.MODELS})      # 모두 안 되면 까닭 하나로 끝난다
+        self.assertEqual(self.read_all(self.shoot()[1]["id"])[1:], ({}, "quota"))
+        self.eye(slow={one: 1})                                                                      # 새로 찍으면 앞 사진은 더 묻지 않는다
+        first = explain.find(self.shoot()[1]["id"]); second = self.shoot()[1]["id"]
+        self.read_all(second); time.sleep(0.8)
+        self.assertEqual((first.raw, first.done), ("", True))
+        self.assertLessEqual(len([1 for m, *_ in Eye.seen if m == two]), 1)
+
+    def test_explain_check(self):
+        import contextlib
+        import io
+        self.eye(script=["답: 3/10", "이에요."], codes={explain.MODELS[1]: 503})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(explain.check(), 0)
+        self.assertIn("gemini-3.5-flash-lite: 첫 글", out.getvalue())
+        self.assertIn("답: 3/10이에요.", out.getvalue())
+        self.assertIn("gemini-3.6-flash: 안 됨 (busy", out.getvalue())
+        self.assertNotIn("google-key", out.getvalue())
 
     def test_explain_text(self):
         self.assertEqual(explain.clean("## 풀이\n**답** $\\frac{1}{2} \\times \\sqrt{4}$ 😀\n* 끝"), "풀이\n답 1/2 × √(4) \n- 끝")
