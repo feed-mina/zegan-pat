@@ -403,12 +403,14 @@ class Handler(BaseHTTPRequestHandler):
             if not (talk_limit if path == "/talk" else photo_limit).ok("pet"):
                 self.close_connection = True
                 return self.json(429, {"error": "too_many"})
+            at = time.monotonic()
             data = self.body(MAX_AUDIO if path == "/talk" else MAX_PHOTO)
             if not data or len(data) <= 44:
                 return self.json(400, {"error": "bad_size"})
             if path == "/talk":
                 key = new_job(data)
                 return self.json(202, {"id": key}) if key else self.json(429, {"error": "busy"})
+            log(f"사진 설명: 재간이에게서 사진 받기 {time.monotonic() - at:.1f}초")      # 느릴 때 와이파이 탓인지 구글 탓인지 가른다
             return self.photo(data, parse_qs(urlsplit(self.path).query))
 
         if not self.same_site():                       # 다른 사이트가 몰래 누르게 하지 못하게
