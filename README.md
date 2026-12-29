@@ -452,6 +452,8 @@ ffmpeg -framerate 3 -i burst001/%04d.bmp -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2"
 #define ARRIVAL_LABEL   "TO HOME"  // 화면 위 이름 (영어·숫자)
 ```
 
+`ARRIVAL_ID` 를 빈칸으로 두면 이 구간은 빼고 `ARRIVAL_MORE` 와 서버 구간만 보여 준다. 보여 줄 구간이 하나도 없으면 "타는 곳이 비었어요"가 뜬다. "타는 곳을 확인해요"는 적은 역 이름이나 정류소 번호의 모양이 틀렸다는 뜻이다 (전에는 `서버 오류 400`).
+
 Zegan 서버에 `LIVE_PASSCODE` 를 정해 두었다면 `secrets.h` 의 `ZEGAN_PASS` 에 같은 값을 적는다. 화면 오른쪽 위에 `TEST DATA` 가 보이면 서버에 도착 정보 열쇠가 없어 가상 정보가 온 것이다.
 
 **나갈 시각과 펫 알림 (zegan-alerts 기능)**
