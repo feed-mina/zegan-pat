@@ -431,6 +431,29 @@ class Test(unittest.TestCase):
         size = len(first.raw); time.sleep(0.4)
         self.assertEqual(len(first.raw), size)
 
+    def test_photo_jpg(self):
+        """새 재간이 프로그램은 JPG 로 줄여 보낸다."""
+        import io
+        from PIL import Image
+        out = io.BytesIO()
+        img = Image.new("RGB", (240, 320), (0, 0, 255)); img.paste((255, 0, 0), (0, 0, 240, 160)); img.save(out, "JPEG", quality=85)
+        jpg = out.getvalue()
+        self.eye(script=["답: 7"])
+        code, body, _ = self.ask("POST", "/photo?ask=1", jpg, **self.PET)
+        got = json.loads(body)
+        self.assertEqual((code, got["kept"]), (202, True))
+        self.assertEqual(self.ask("GET", f"/ask/{got['id']}?sent=812", **self.PET)[0], 200)
+        self.assertEqual(self.ask("GET", f"/ask/{got['id']}?sent=x", **self.PET)[0], 200)
+        self.assertEqual(self.read_all(got["id"])[2], "")
+        sent = Image.open(io.BytesIO(base64.b64decode(Eye.seen[-1][3]["contents"][0]["parts"][1]["inlineData"]["data"])))
+        self.assertEqual(sent.size, (720, 960))
+        self.assertTrue(sent.getpixel((300, 100))[0] > 200 > 60 > sent.getpixel((300, 100))[2])
+        self.assertEqual((app.PHOTOS / app.photo_names()[0]).read_bytes(), jpg)                    # 다시 줄이지 않고 그대로 둔다
+        big = io.BytesIO(); Image.new("RGB", (2000, 20)).save(big, "JPEG")
+        for bad in (jpg[:len(jpg) // 2], b"\xff\xd8" + b"x" * 200, big.getvalue()):
+            code, body, _ = self.ask("POST", "/photo?ask=1", bad, **self.PET)
+            self.assertEqual((code, json.loads(body)["error"]), (400, "bad_jpg"))
+
     def test_explain_hurry(self):
         """실물에서 본 일(2026-12-29): 첫 모델이 40초 동안 말이 없었다. 이제는 기다리지 않고 다음 모델에도 묻는다."""
         old, explain.HURRY = explain.HURRY, 0.4
