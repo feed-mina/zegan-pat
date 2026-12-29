@@ -5,7 +5,7 @@ WORKDIR /app
 COPY server/requirements.txt server/
 RUN pip install --no-cache-dir -r server/requirements.txt
 COPY pi5/talk_server.py pi5/
-COPY server/app.py server/explain.py server/google_talk.py server/interp.py server/login.html server/gallery.html server/
+COPY server/app.py server/explain.py server/google_talk.py server/interp.py server/notes.py server/login.html server/gallery.html server/
 RUN useradd -u 10001 -m pet && mkdir -p /data && chown pet /data
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=8080 DATA_DIR=/data HF_HOME=/data/models
 USER pet

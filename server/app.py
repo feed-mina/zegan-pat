@@ -4,6 +4,7 @@
           오래 걸릴 수 있어서 바로 번호를 주고(202), K10이 GET /talk/<번호> 로 대답을 받아 간다.
   통역    K10이 듣는 소리를 조금씩 POST /live 로 보내면 자막 그림을 돌려준다 (interp.py).
   사진첩  K10이 찍은 사진(BMP)을 POST /photo 로 보내면 JPG 로 바꿔 두고, 웹 화면(/)에서 암호를 넣고 본다.
+  비서    받아쓴 말이 내 기록을 묻는 말이면, 깃허브 기록에서 찾아 대답한다 (notes.py, 켜야 움직인다).
   설명    /photo?ask=1 이면 그 사진의 설명도 시작하고 번호를 준다. K10 이 GET /ask/<번호> 로 나오는 대로 받아 간다 (explain.py).
 
 지키는 것
@@ -40,6 +41,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "pi5")]
 import explain  # noqa: E402  (찍은 사진 바로 설명하기)
 import google_talk  # noqa: E402  (구글 무료 AI 와 대화)
 import interp  # noqa: E402  (실시간 통역 자막)
+import notes  # noqa: E402  (내 깃허브 기록을 찾아 대답하기)
 import talk_server as voice  # noqa: E402  (받아쓰기 transcribe, 목소리 speak_to_wav)
 
 PORT = int(os.environ.get("PORT", "8080"))
@@ -127,6 +129,8 @@ def talk_ai() -> str:
 
 
 def ask_ai(text: str) -> str:
+    if notes.mine(text):                                    # "회의록에서 ~ 찾아줘" 처럼 내 기록을 묻는 말. 골라 둔 AI 로만 간다
+        return tidy(notes.answer(text, log))
     if talk_ai() == "hermes":
         return ask_hermes(text)
     try:
@@ -310,7 +314,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         url = urlsplit(self.path)
         if url.path == "/health":
-            return self.json(200, {"ok": True, "hermes_set": bool(HERMES_URL and HERMES_KEY), "talk_ai": talk_ai(), "listening_ready": voice._whisper is not None, "translate_set": bool(os.environ.get("GEMINI_KEY"))})
+            return self.json(200, {"ok": True, "hermes_set": bool(HERMES_URL and HERMES_KEY), "talk_ai": talk_ai(), "listening_ready": voice._whisper is not None, "translate_set": bool(os.environ.get("GEMINI_KEY")), "notes_ai": notes.ai()})
         if url.path.startswith("/talk/"):
             return self.talk_answer(url.path[6:], parse_qs(url.query))
         if url.path.startswith("/ask/"):
@@ -463,6 +467,7 @@ def main() -> int:
             log(f"받아쓰기 준비 실패(첫 대화 때 다시 해 본다): {type(e).__name__}")
 
     threading.Thread(target=preload, daemon=True).start()
+    notes.start(log)
     log(f"재간이 집 시작: 포트 {PORT}, 대화 {talk_ai()}, 헤르메스 {'설정됨' if HERMES_URL and HERMES_KEY else '아직 없음'}")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
     return 0

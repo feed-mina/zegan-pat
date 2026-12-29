@@ -4,3 +4,4 @@ numpy
 edge-tts>=6.1
 pillow>=11
 websockets>=15,<18
+anthropic>=2,<3
