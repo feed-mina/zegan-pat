@@ -104,11 +104,18 @@ static void tripSetup() {
   r.fromServer = false;
   gRouteN = 1;
   tripMore();
+  // ARRIVAL_ID 를 비워 두면 그 구간은 뺀다. 빈 이름으로 물으면 서버가 400 을 돌려준다
+  r.target.trim();
+  if (!r.target.length()) {
+    for (int i = 1; i < gRouteN; i++) gRoutes[i - 1] = gRoutes[i];
+    gRouteN--;   // 다른 구간이 없으면 0: 빈 구간을 그대로 두고 "타는 곳이 비었어요"를 띄운다
+  }
   gRouteOwn = gRouteN;
 }
 
 // 어디를 보고 있나: "강남역 전철" · "정류소 23285 버스"
 static String tripPlace(const TripRoute &r) {
+  if (!r.target.length()) return T("config.h 의 ARRIVAL_ID", "ARRIVAL_ID IN CONFIG.H");
   if (r.type == "subway") return r.target + T("역 전철", " STATION");
   return T("정류소 ", "STOP ") + r.target + T(" 버스", "");
 }
@@ -283,6 +290,12 @@ static void tripFetch(int timeoutMs = 10000) {
   gTripMissing = "";
   if (gRouteN == 0) tripSetup();
   const TripRoute &r = gRoutes[gRouteCur];
+  if (!r.target.length()) {   // config.h 의 ARRIVAL_ID 가 비었다: 서버에 묻지 않는다
+    gTripAt = millis(); gTripRoute = gRouteCur;
+    gCarN = 0; gTripKept = false; gTripNoWifi = false;
+    gTripError = T("타는 곳이 비었어요", "NO STATION SET");
+    return;
+  }
   // 와이파이는 wifiTick 이 뒤에서 계속 찾는다. 여기서 기다리면 화면이 멈추므로, 붙는 순간 다시 받게 표시만 해 둔다
   gTripNoWifi = !gWifiOk;
   if (gTripNoWifi) {
@@ -303,7 +316,7 @@ static void tripFetch(int timeoutMs = 10000) {
     gCarN = 0;
     gTripKept = false;
     gTripNoServer = code < 0 && code != -2;
-    gTripError = gTripNoServer ? T("서버를 못 찾았어요", "SERVER NOT FOUND") : code == 401 ? T("암호가 틀려요", "WRONG PASSCODE") : code == -2 ? T("정보가 이상해요", "BAD DATA") : T("서버 오류 ", "SERVER ") + String(code);
+    gTripError = gTripNoServer ? T("서버를 못 찾았어요", "SERVER NOT FOUND") : code == 401 ? T("암호가 틀려요", "WRONG PASSCODE") : code == -2 ? T("정보가 이상해요", "BAD DATA") : code == 400 ? T("타는 곳을 확인해요", "CHECK STATION") : T("서버 오류 ", "SERVER ") + String(code);
     return;
   }
   gCarN = 0;
@@ -440,7 +453,10 @@ static void tripBackgroundTick(bool onArrivalScreen) {
   if (gRouteN == 0) tripSetup();
   unsigned long now = millis();
   bool paused = netPaused();   // 녹음 중: 새로 받기만 쉬고, 받아 둔 정보로 나갈 시각 알림은 그대로 한다
-  if (!paused && gWifiOk && (gPlansAt == 0 || now - gPlansAt >= 30UL * 60000UL)) loadServerPlans();
+  if (!paused && gWifiOk && (gPlansAt == 0 || now - gPlansAt >= 30UL * 60000UL)) {
+    loadServerPlans();
+    if (gRouteOwn == 0 && gRouteN > 0) gTripAt = 0;   // 적어 둔 구간이 없어 비어 있던 화면에 서버 구간이 왔다: 바로 받는다
+  }
 
   int act = activeRoute();
   if (act >= 0 && act != gAutoRoute) { gRouteCur = act; gTripAt = 0; }   // 시간대가 시작되면 그 구간을 보여 준다
