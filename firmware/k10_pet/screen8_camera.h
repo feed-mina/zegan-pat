@@ -13,6 +13,7 @@
 //   사진이 이상하면 config.h 에 #define SHOT_FAST 0 을 적는다. 예전 공식 함수로 찍는다.
 // 녹음기도 같은 카드를 쓰므로, 녹음하는 동안에는 찍지 않는다 (한꺼번에 카드에 쓰면 둘 다 망가질 수 있어서).
 #pragma once
+#include <img_converters.h>   // fmt2jpg_cb: K10 카메라 묶음의 JPG 만들기
 
 static bool gShotBurst = false;            // 연속 찍는 중
 static int gShotBurstDir = 0;              // 지금 연속 찍기 폴더 번호 (burst001 → 1)
@@ -35,6 +36,9 @@ static bool gShotSaving = false;           // 지금 저장 중 (화면에 "찰�
 #endif
 #ifndef SHOT_FAST
 #define SHOT_FAST 1            // 1 = 한 번에 적기 · 0 = 예전 공식 함수
+#endif
+#ifndef SHOT_JPG
+#define SHOT_JPG 85            // 서버에 보낼 때 JPG 로 줄이는 정도 (1~100, 클수록 또렷하고 크다) · 0 = 줄이지 않고 BMP 그대로
 #endif
 #ifndef SHOT_READ_SEC
 #define SHOT_READ_SEC 120      // 설명을 읽는 동안 이만큼(초)은 버튼을 안 눌러도 표정 화면으로 돌아가지 않는다
@@ -136,6 +140,33 @@ static bool shotNetBusy() { return gEyeTask; }
 static bool shotNetClosing() { return gEyeTask && gEyeStop; }
 static bool shotBusy() { return gShotBurst || (gEyeView && (!gEyeDone || millis() - gEyeLookAt < (unsigned long)SHOT_READ_SEC * 1000UL)); }
 
+// 보내기 전에 JPG 로 줄인다 (2026-12-29 실물: BMP 153KB 를 보내는 데 2.7초). 카드에는 예전처럼 BMP 로 남는다.
+// 줄이는 함수는 K10 카메라 묶음(esp32-camera)에 들어 있다. 위 줄부터, 두 바이트의 앞뒤는 카메라가 준 모양으로 되돌려 넣는다.
+struct ShotJpg { uint8_t *to; size_t room, size; bool full; };
+static size_t shotJpgPut(void *arg, size_t, const void *data, size_t len) {
+  ShotJpg *j = (ShotJpg *)arg;
+  if (!data || !len) return 0;                              // 끝났다는 알림
+  if (j->size + len > j->room) { j->full = true; return 0; }
+  memcpy(j->to + j->size, data, len);
+  j->size += len;
+  return len;
+}
+
+static size_t shotJpg(uint8_t *to, size_t room) {
+  size_t bytes = (size_t)SHOT_W * SHOT_H * 2;
+  uint8_t *pic = (uint8_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+  if (!pic) return 0;
+  for (int y = 0; y < SHOT_H; y++) {
+    const uint8_t *from = gShotBmp + SHOT_HEAD + (SHOT_H - 1 - y) * SHOT_W * 2;
+    uint8_t *line = pic + y * SHOT_W * 2;
+    for (int x = 0; x < SHOT_W * 2; x += 2) { line[x] = from[x + 1]; line[x + 1] = from[x]; }
+  }
+  ShotJpg j = { to, room, 0, false };
+  bool ok = fmt2jpg_cb(pic, bytes, SHOT_W, SHOT_H, PIXFORMAT_RGB565, SHOT_JPG, shotJpgPut, &j);
+  heap_caps_free(pic);
+  return ok && !j.full ? j.size : 0;
+}
+
 static void eyeWhy(const String &why) { strncpy(gEyeWhy, why.c_str(), sizeof(gEyeWhy) - 1); gEyeWhy[sizeof(gEyeWhy) - 1] = 0; }
 
 static void eyeTalk() {
@@ -145,13 +176,24 @@ static void eyeTalk() {
   HTTPClient http;
   http.setReuse(true);
   http.collectHeaders(KEEP, 4);
-  homeBegin(http, safe, String("/photo?ask=") + (gEyeWant ? "1" : "0") + "&keep=" + (PHOTO_UPLOAD ? "1" : "0"), 30000);
-  http.addHeader("Content-Type", "image/bmp");
-  IpSound photo(gShotBmp, SHOT_BYTES);                      // 1460바이트씩 나눠 보낸다 (screen9_interp.h)
-  int code = http.sendRequest("POST", &photo, SHOT_BYTES);
-  String body = code > 0 ? http.getString() : String(""), id = "";
-  http.end();
-  Serial.printf("[shot] sent %d at %lums\n", code, millis() - t0);
+  const size_t room = 96 * 1024;
+  uint8_t *jpg = SHOT_JPG ? (uint8_t *)heap_caps_malloc(room, MALLOC_CAP_SPIRAM) : nullptr;
+  size_t small = jpg ? shotJpg(jpg, room) : 0;              // 0 = 줄이지 못했다. 그러면 BMP 그대로 보낸다
+  if (small) Serial.printf("[shot] jpg %uB at %lums\n", (unsigned)small, millis() - t0);
+  int code = 0;
+  String body = "", id = "";
+  for (int turn = small ? 0 : 1; turn < 2; turn++) {
+    homeBegin(http, safe, String("/photo?ask=") + (gEyeWant ? "1" : "0") + "&keep=" + (PHOTO_UPLOAD ? "1" : "0"), 30000);
+    http.addHeader("Content-Type", turn ? "image/bmp" : "image/jpeg");
+    IpSound photo(turn ? gShotBmp : jpg, turn ? SHOT_BYTES : small);      // 1460바이트씩 나눠 보낸다 (screen9_interp.h)
+    code = http.sendRequest("POST", &photo, turn ? SHOT_BYTES : small);
+    body = code > 0 ? http.getString() : String("");
+    http.end();
+    if (code != 400) break;                                 // 400 = JPG 를 모르는 옛 서버. BMP 로 한 번 더 보낸다
+  }
+  if (jpg) heap_caps_free(jpg);
+  unsigned long sentMs = millis() - t0;
+  Serial.printf("[shot] sent %d at %lums\n", code, sentMs);
   JsonDocument doc;
   bool json = !deserializeJson(doc, body.c_str(), body.length());
   gEyeKept = code == 200 || code == 202 ? (int)(doc["kept"] | true) : 0;
@@ -166,7 +208,8 @@ static void eyeTalk() {
   bool first = true;
   while (id.length() && !gEyeStop) {
     if (millis() - t0 > 120000UL) { eyeWhy("lost"); break; }
-    homeBegin(http, safe, "/ask/" + id + "?page=" + String(page) + "&have=" + have + "&wait=2", 10000);
+    homeBegin(http, safe, "/ask/" + id + "?page=" + String(page) + "&have=" + have + "&wait=2" + (sentMs ? "&sent=" + String(sentMs) : String("")), 10000);
+    sentMs = 0;                                             // 보내는 데 걸린 시간은 한 번만 알린다 (서버 기록에 남는다)
     int got = http.GET();
     if (got == 200) {
       bool ok = true;

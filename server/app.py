@@ -4,7 +4,7 @@
           오래 걸릴 수 있어서 바로 번호를 주고(202), K10이 GET /talk/<번호> 로 대답을 받아 간다.
   비서    받아쓴 말이 내 기록을 묻는 말이면, 깃허브 기록에서 찾아 대답한다 (notes.py, 켜야 움직인다).
   통역    K10이 듣는 소리를 조금씩 POST /live 로 보내면 자막 그림을 돌려준다 (interp.py).
-  사진첩  K10이 찍은 사진(BMP)을 POST /photo 로 보내면 JPG 로 바꿔 두고, 웹 화면(/)에서 암호를 넣고 본다.
+  사진첩  K10이 찍은 사진(JPG, 예전 프로그램은 BMP)을 POST /photo 로 보내면 JPG 로 두고, 웹 화면(/)에서 암호를 넣고 본다.
   설명    /photo?ask=1 이면 그 사진의 설명도 시작하고 번호를 준다. K10 이 GET /ask/<번호> 로 나오는 대로 받아 간다 (explain.py).
 
 지키는 것
@@ -226,6 +226,22 @@ def bmp_to_jpg(data: bytes) -> bytes:
     return out.getvalue()
 
 
+def to_jpg(data: bytes) -> bytes:
+    """K10 이 보낸 사진: 새 프로그램은 JPG 로 줄여서, 예전 프로그램은 BMP 그대로 보낸다."""
+    if data[:2] != b"\xff\xd8":
+        return bmp_to_jpg(data)
+    from PIL import Image
+
+    try:
+        img = Image.open(io.BytesIO(data), formats=["JPEG"])
+        if max(img.size) > 800:
+            raise ValueError("bad_jpg")
+        img.load()                                                       # 끝까지 열리나 본다 (보내다 잘린 그림은 거른다)
+    except (OSError, SyntaxError):
+        raise ValueError("bad_jpg") from None
+    return data
+
+
 NAME = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}\.jpg$")
 
 
@@ -354,6 +370,9 @@ class Handler(BaseHTTPRequestHandler):
         if not answer:
             return self.json(404, {"error": "not_found"})
         page, have, wait = (int(v) if v.isascii() and v.isdigit() else 0 for v in (q.get(k, ["0"])[0][:6] for k in ("page", "have", "wait")))
+        sent = q.get("sent", [""])[0][:6]
+        if sent.isascii() and sent.isdigit():
+            log(f"사진 설명: 재간이가 줄이기·연결·보내기에 쓴 시간 {int(sent) / 1000:.1f}초")
         now = answer.look(page, have, min(20, wait))
         head = {"X_Ver": str(now["size"]), "X_Pages": str(now["pages"]), "X_Done": "1" if now["done"] else "0", "X_Why": now["error"]}
         self.send(200, explain.picture(now["rows"]) if now["rows"] and now["size"] != have else b"", "application/octet-stream", **head)
@@ -361,7 +380,7 @@ class Handler(BaseHTTPRequestHandler):
     def photo(self, data: bytes, q: dict) -> None:
         """사진첩에 담고, ask=1 이면 설명도 시작한다. 하나가 안 돼도 다른 하나는 한다."""
         try:
-            jpg = bmp_to_jpg(data)
+            jpg = to_jpg(data)
         except ValueError as e:
             return self.json(400, {"error": str(e)})
         ask, keep = q.get("ask") == ["1"], q.get("keep") != ["0"]
@@ -414,7 +433,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/talk":
                 key = new_job(data)
                 return self.json(202, {"id": key}) if key else self.json(429, {"error": "busy"})
-            log(f"사진 설명: 재간이에게서 사진 받기 {time.monotonic() - at:.1f}초")      # 느릴 때 와이파이 탓인지 구글 탓인지 가른다
+            log(f"사진 설명: 재간이에게서 사진 받기 {time.monotonic() - at:.1f}초 ({len(data) // 1000}KB)")      # 느릴 때 와이파이 탓인지 구글 탓인지 가른다
             return self.photo(data, parse_qs(urlsplit(self.path).query))
 
         if not self.same_site():                       # 다른 사이트가 몰래 누르게 하지 못하게
