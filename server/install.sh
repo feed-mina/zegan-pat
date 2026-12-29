@@ -75,6 +75,7 @@ echo
 echo "${ear:-받아쓰기: 시험을 못 했어요}"
 [ $home = yes ] && echo "사진첩: 열렸어요" || echo "사진첩: 아직 안 열려요"
 [ -z "$(get GEMINI_KEY)" ] || [ "$(get TALK_AI)" = hermes ] || docker exec jaegan python server/google_talk.py --check || true    # 구글이 대답하는지 한마디 보내 본다
+[ -z "$(get NOTES_AI)" ] || docker exec jaegan python server/notes.py --check || true    # 내 기록을 찾아 대답하는지 한 번 물어본다
 [ $talk = yes ] && echo "헤르메스: 연결됐어요" || echo "헤르메스: 아직 연결이 안 돼요"
 if [ "$home$talk$hear" != yesyesyes ]; then
   echo "아래 글을 알려 주세요."; docker compose logs --tail 15; exit 1

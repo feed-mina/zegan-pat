@@ -23,6 +23,7 @@ import connect_hermes as ch  # noqa: E402
 import explain  # noqa: E402
 import google_talk  # noqa: E402
 import interp  # noqa: E402
+import notes  # noqa: E402
 
 REAL_TRANSCRIBE = app.voice.transcribe
 
@@ -71,6 +72,52 @@ class GoogleTalk(BaseHTTPRequestHandler):
             self.wfile.write(out)
         except OSError:
             pass
+
+    def log_message(self, *a):
+        pass
+
+
+class GitHub(BaseHTTPRequestHandler):
+    """가짜 깃허브: files 를 저장소처럼 돌려준다"""
+    files, seen, code = {}, [], 200
+
+    @classmethod
+    def sha(cls, path):
+        return __import__("hashlib").sha1(cls.files[path].encode()).hexdigest()
+
+    def do_GET(self):
+        path = self.path.split("/repos/feed-mina/ME/")[1].split("?")[0]
+        GitHub.seen.append((path, self.headers["Authorization"]))
+        shas = {self.sha(p): p for p in GitHub.files}
+        if path == "commits/HEAD":
+            out = __import__("hashlib").sha1("".join(sorted(shas)).encode()).hexdigest()
+        elif path.startswith("git/trees/"):
+            out = json.dumps({"truncated": False, "tree": [{"path": p, "type": "blob", "sha": s, "size": len(GitHub.files[p])} for s, p in shas.items()]})
+        else:
+            out = GitHub.files[shas[path.split("/")[-1]]]
+        out = out.encode()
+        self.send_response(GitHub.code); self.send_header("Content-Length", str(len(out))); self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, *a):
+        pass
+
+
+class Claude(BaseHTTPRequestHandler):
+    """가짜 클로드. mode = ok · 오류 번호 · refusal"""
+    seen, mode = [], "ok"
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        Claude.seen.append((self.path, (self.headers["x-api-key"] or self.headers["Authorization"] or "").replace("Bearer ", ""), body))
+        out = {"id": "m", "type": "message", "role": "assistant", "model": body["model"], "stop_reason": "refusal" if Claude.mode == "refusal" else "end_turn", "stop_sequence": None,
+               "usage": {"input_tokens": 1, "output_tokens": 1}, "content": [{"type": "thinking", "thinking": "SECRET", "signature": "x"}, {"type": "text", "text": "12월 2일 기록에 **별표 단추를 넣기로 했어요."}]}
+        code = Claude.mode if isinstance(Claude.mode, int) else 200
+        if code != 200:
+            out = {"type": "error", "error": {"type": "x", "message": "Your credit balance is too low" if code == 400 else "x"}}
+        out = json.dumps(out).encode()
+        self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(out))); self.end_headers()
+        self.wfile.write(out)
 
     def log_message(self, *a):
         pass
@@ -253,6 +300,150 @@ class Test(unittest.TestCase):
             self.assertIn("내일 비가", app.ask_ai("안녕"))
             os.environ["TALK_AI"] = "google"; os.environ["GEMINI_KEY"] = ""
             self.assertIn("열쇠", app.ask_ai("안녕"))
+
+    # ── 내 기록으로 답하기 ──
+    RULES = {"dirs": ["docs", "memo"], "skip": ["docs/money"], "company_dirs": ["work"], "company_words": ["acme"], "company_ignore": ["acme.example.dev"], "same": {"워크사이클": "work-cycle"}}
+    FILES = {
+        "docs/2026-12-02/stars/README.md": "---\nx: 1\n---\n# 회의록 즐겨찾기 (2026-12-02)\n\n회의록 목록에 별표 단추를 넣고, 별표한 것만 모아 보는 칸을 만들기로 정했다.\n연락 010-1234-5678, me@home.kr, 비밀번호: hunter2!\n",
+        "docs/2026-12-02/stars/README.html": "<title>같은 글</title><p>같은 글 html</p>",
+        "docs/2026-12-20/app/guide.html": "<html><head><title>공개용 work-cycle 앱</title><style>별표{}</style></head><body><p>로그인 없이 쓰는 앱을 만든다.</p><script>별표</script><p>주소는 x.acme.example.dev 이고 스토어에 올릴 계획이다.</p></body></html>",
+        "docs/2026-12-21/pair/note.md": "# 거래처 이야기\n\nACME 와 나눈 계약 이야기. 단가를 올리기로 했다.\n",
+        "docs/money/a.md": "# 가계부\n\n월급과 카드값 이야기를 적은 비밀 글.\n",
+        "work/12월/12월03일/회의록.md": "# 회사 회의록\n\n단가 회의에서 납기를 정했다.\n",
+        "other/b.md": "# 밖의 글\n\n읽으면 안 되는 폴더의 글이다. 별표 별표.\n",
+        "docs/pic.png": "x",
+    }
+
+    def notes_on(self, ai, **more):
+        GitHub.files, GitHub.code, GitHub.seen = {**self.FILES, "10-Meta/jaegan-notes.json": json.dumps(self.RULES)}, 200, []
+        Claude.seen, Claude.mode, GoogleTalk.seen, GoogleTalk.modes = [], "ok", [], {}
+        notes.forget(); notes._last.update(at=-1e9, q="", talk=[])
+        google = f"http://127.0.0.1:{serve(GoogleTalk)}/v1beta"
+        env = {"NOTES_AI": ai, "NOTES_GITHUB_TOKEN": "gh-key", "NOTES_CLAUDE_KEY": "claude-key", "NOTES_GEMINI_KEY": "paid-key", "GEMINI_KEY": "free-key", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{serve(Claude)}", "TALK_AI": "google", **more}
+        for p in (unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(notes, "API", f"http://127.0.0.1:{serve(GitHub)}"),
+                  unittest.mock.patch.multiple(google_talk, URL=google, MODELS=["one", "two"], WAIT=1)):
+            p.start(); self.addCleanup(p.stop)
+        google_talk.forget()
+
+    @staticmethod
+    def stored():
+        con = notes.open_db()
+        try:
+            return [r[0] for r in con.execute("SELECT path FROM docs ORDER BY path")], "\n".join(r[0] for r in con.execute("SELECT text FROM parts"))
+        finally:
+            con.close()
+
+    def test_notes_store(self):
+        self.notes_on("claude")
+        logs = []
+        self.assertEqual(notes.sync(logs.append), 2)
+        paths, text = self.stored()
+        self.assertEqual(paths, ["docs/2026-12-02/stars/README.md", "docs/2026-12-20/app/guide.html"])          # 회사 폴더·회사 낱말·빼라고 한 폴더·밖의 폴더·같은 글 html 은 없다
+        asked = [p for p, _ in GitHub.seen]
+        for no in ("work/12월/12월03일/회의록.md", "docs/money/a.md", "other/b.md"):
+            self.assertNotIn("git/blobs/" + GitHub.sha(no), asked, no)                                            # 받아 오지도 않는다
+        for secret in ("1234-5678", "me@home", "hunter2", "ACME"):
+            self.assertNotIn(secret, text)
+        self.assertEqual({k for _, k in GitHub.seen}, {"Bearer gh-key"})
+        self.assertNotIn("별표", "".join(logs)); self.assertNotIn("docs/", "".join(logs))
+
+        GitHub.seen.clear(); notes.sync(logs.append)
+        self.assertEqual([p for p, _ in GitHub.seen], ["commits/HEAD"])                                          # 그대로면 더 묻지 않는다
+        del GitHub.files["docs/2026-12-02/stars/README.md"], GitHub.files["docs/2026-12-02/stars/README.html"]
+        GitHub.files["memo/새 글.md"] = "# 새 글\n\n새로 적은 글을 여기에 담아 둔다."
+        GitHub.seen.clear(); notes.sync(logs.append)
+        self.assertEqual(self.stored()[0], ["docs/2026-12-20/app/guide.html", "memo/새 글.md"])
+        self.assertEqual(len([p for p, _ in GitHub.seen if p.startswith("git/blobs/")]), 2)                       # 설정과 새 글만. 회사 글도 다시 받지 않는다
+
+        GitHub.files["10-Meta/jaegan-notes.json"] = json.dumps({**self.RULES, "dirs": ["memo"]})                 # 읽을 폴더를 줄이면 담은 것도 지운다
+        notes.sync(logs.append)
+        self.assertEqual(self.stored()[0], ["memo/새 글.md"])
+        for bad, why in (("{", "config"), ("{}", "config"), (None, "github_gone")):
+            if bad is None:
+                del GitHub.files["10-Meta/jaegan-notes.json"]
+            else:
+                GitHub.files["10-Meta/jaegan-notes.json"] = bad
+            with self.assertRaises(notes.Trouble) as e:
+                notes.sync(logs.append)
+            self.assertEqual(str(e.exception), why)
+        for code, why in ((401, "github_key"), (404, "github_gone"), (500, "github")):
+            GitHub.code = code
+            with self.assertRaises(notes.Trouble) as e:
+                notes.sync(logs.append)
+            self.assertEqual(str(e.exception), why)
+
+    def test_notes_company(self):
+        self.notes_on("claude", NOTES_COMPANY="1")
+        self.assertEqual(notes.sync(lambda m: None), 4)
+        self.assertIn("납기", notes.find("납기 회의 기록")[0]["text"])
+        os.environ["NOTES_AI"] = "google-free"                                                                   # 무료 구글로 바꾸면 켜 두었어도 지운다
+        self.assertEqual(notes.sync(lambda m: None), 2)
+        self.assertNotIn("납기", self.stored()[1])
+
+    def test_notes_answer(self):
+        self.notes_on("claude")
+        self.assertIn("아직 기록을 못", app.ask_ai("회의록에 별표 넣기로 했나?"))
+        notes.sync(lambda m: None)
+        with unittest.mock.patch.object(app.voice, "transcribe", lambda p: "회의록에 별표 넣기로 했나?"):
+            self.assertEqual(unquote(self.talk()[2]["X-Answer"]), "12월 2일 기록에 별표 단추를 넣기로 했어요.")
+        path, key, body = Claude.seen[-1]
+        said = body["messages"][0]["content"]
+        self.assertEqual((path, key, len(body["messages"])), ("/v1/messages", "claude-key", 1))
+        self.assertIn("별표한 것만", said); self.assertIn("2026-12-02", said); self.assertNotIn("hunter2", json.dumps(body, ensure_ascii=False))
+        self.assertEqual(len(GoogleTalk.seen), 0)                                                                # 기록과 질문은 구글로 가지 않는다
+
+        app.ask_ai("그건 누가 정했어?")                                                                            # 이어 묻기: 앞 질문으로 다시 찾는다
+        said = Claude.seen[-1][2]["messages"][0]["content"]
+        self.assertIn("별표한 것만", said); self.assertIn("재간이: 12월 2일", said)
+        app.ask_ai("안녕 반가워")                                                                                  # 보통 말은 하던 대로
+        self.assertEqual((len(Claude.seen), len(GoogleTalk.seen)), (2, 1))
+        self.assertNotIn("별표", json.dumps(GoogleTalk.seen[-1][2], ensure_ascii=False))
+        self.assertIn("못 찾았어요", app.ask_ai("양자컴퓨터 기록 찾아줘")); self.assertEqual(len(Claude.seen), 2)      # 없으면 AI 에 묻지 않는다
+        self.assertEqual(notes.find("워크사이클 공개용 앱 어디까지 했어?")[0]["day"], "2026-12-20")
+        self.assertNotIn("스타일", notes.find("공개용 앱 기록")[0]["text"])
+
+        for mode, word in ((401, "열쇠"), (429, "양을 다"), (400, "양을 다"), (500, "지금 대답하지"), ("refusal", "대답하기 어려")):
+            Claude.mode = mode
+            self.assertIn(word, app.ask_ai("별표 회의록 찾아줘"), mode)
+
+    def test_notes_other_ais(self):
+        for ai, key in (("google-paid", "paid-key"), ("google-free", "free-key")):
+            self.notes_on(ai); notes.sync(lambda m: None)
+            self.assertIn("반가워요", app.ask_ai("별표 회의록 찾아줘"))
+            self.assertEqual(GoogleTalk.seen[-1][1], key); self.assertEqual(len(Claude.seen), 0)
+            GoogleTalk.modes = {"one": 429, "two": 404}
+            self.assertIn("다 썼어요", app.ask_ai("별표 회의록 찾아줘"))
+        self.notes_on("titles"); notes.sync(lambda m: None)
+        self.assertEqual(app.ask_ai("별표 회의록 찾아줘"), "12월 2일 기록 「회의록 즐겨찾기」에 있어요.")
+        self.assertEqual((len(Claude.seen), len(GoogleTalk.seen)), (0, 0))
+        with unittest.mock.patch("builtins.print") as out:
+            self.assertEqual(notes.check(), 0)
+        self.assertIn("문서 2개", str(out.mock_calls))
+
+    def test_notes_off(self):
+        self.notes_on("")
+        self.assertFalse(notes.mine("회의록 찾아줘"))
+        self.assertIn("반가워요", app.ask_ai("회의록 찾아줘"))
+        notes.DB.write_text("옛 기록"); notes.start(lambda m: None)
+        self.assertFalse(notes.DB.exists())                                                                      # 끄면 담아 둔 것을 지운다
+        self.assertEqual(len(GitHub.seen), 0)
+        os.environ.update(NOTES_AI="claude", NOTES_GITHUB_TOKEN="")
+        self.assertEqual(notes.ai(), "")
+        self.assertEqual(json.loads(self.ask("GET", "/health")[1])["notes_ai"], "")
+
+    def test_notes_words(self):
+        day = __import__("datetime").date(2026, 12, 29)
+        for said, span in (("어제 뭐 했어", ("2026-12-28",) * 2), ("지난주 회의", ("2026-12-21", "2026-12-27")), ("이번 달 기록", ("2026-12-01", "2026-12-29")), ("지난달", ("2026-11-01", "2026-11-30")),
+                           ("12월 5일 회의", ("2026-12-05",) * 2), ("2월 기록", ("2026-02-01", "2026-02-28")), ("2월 31일", None), ("별표 회의", None)):
+            self.assertEqual(notes.when(said, day), span, said)
+        self.assertEqual(notes.when("12월 30일", __import__("datetime").date(2027, 1, 2)), ("2026-12-30",) * 2)
+        for path, want in (("docs/2026-12-02/x/README.md", "2026-12-02"), ("a/x-20261224.html", "2026-12-24"), ("work/9월/9월03일/x.md", "2026-09-03"), ("a/20269999.md", ""), ("a/b.md", "")):
+            self.assertEqual(notes.day_of(path, day), want, path)
+        for bad in ("주민 900101-1234567", "카드 1234 5678 9012 3456", "계좌 110-234-567890", "sk-ant-abcdefghijklmnop", "password = 'abc123!'", "토큰: a1b2c3d4e5", "010-1234-5678", "a.b@c.co.kr"):
+            self.assertRegex(notes.hide(bad), r"가림|전화번호|메일", bad)
+        for good in ("2026-12-29 회의", "버전 1.2.3", "3시 30분에 만나기로 했다", "비밀번호 화면을 고치기로 했다"):
+            self.assertEqual(notes.hide(good), good)
+        self.assertTrue(all(len(p) <= notes.CHUNK for p in notes.pieces("가나다 " * 900 + "\n" + "줄이다. " * 500)))
 
     def test_doors(self):
         for m, p in (("POST", "/talk"), ("POST", "/photo"), ("GET", "/talk/abc")):
